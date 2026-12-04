@@ -13,6 +13,7 @@ import 'effects.dart';
 import 'media.dart';
 import 'schedule.dart';
 import 'shapes.dart';
+import 'states.dart';
 
 export 'shapes.dart';
 
@@ -62,6 +63,7 @@ class LayoutModel {
     this.controllerId = '',
     this.shape,
     EffectSettings? effect,
+    this.states = const [],
   }) : pixelsPerPort =
            pixelsPerPort ??
            math.min(maxPixelsPerPort, math.max(1, xy.length ~/ 2)),
@@ -95,6 +97,9 @@ class LayoutModel {
   final ShapeSpec? shape;
 
   EffectSettings effect;
+
+  /// State definitions read from its .xmodel, for the State effect.
+  final List<StateDef> states;
 
   int get nodeCount => xy.length ~/ 2;
   int get capacity => portCount * pixelsPerPort;
@@ -161,6 +166,7 @@ class LayoutModel {
     'controller': controllerId,
     if (shape != null) 'shape': shape!.toJson(),
     'effect': effect.toJson(),
+    if (states.isNotEmpty) 'states': [for (final s in states) s.toJson()],
   };
 
   factory LayoutModel.fromJson(Map<String, dynamic> j) {
@@ -196,6 +202,7 @@ class LayoutModel {
               (j['effect'] as Map).cast<String, dynamic>(),
             )
           : null,
+      states: statesFromJson(j['states']),
     );
   }
 
@@ -227,6 +234,7 @@ class LayoutModel {
       controllerId: controllerId,
       shape: s,
       effect: effect,
+      states: states,
     );
   }
 
@@ -273,6 +281,7 @@ class LayoutModel {
       aspect: aspect,
       width: aspect >= 1 ? 400 : 400 * aspect,
       shape: shape,
+      states: m.states,
     );
     lm.portCount = math.min(numPorts, lm.portsNeeded);
     lm.autoPixelsPerPort();

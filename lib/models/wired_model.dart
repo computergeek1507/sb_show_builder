@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../core/states.dart';
 import '../services/geometry/custom_grid.dart';
 
 /// One physical pixel, positioned in the model's local 2D layout space
@@ -44,6 +45,9 @@ class WiredModel {
   final double width;
   final double height;
 
+  /// The model's state definitions (xLights `<stateInfo>`), if any.
+  final List<StateDef> states;
+
   const WiredModel({
     required this.name,
     required this.displayAs,
@@ -52,7 +56,20 @@ class WiredModel {
     required this.minY,
     required this.width,
     required this.height,
+    this.states = const [],
   });
+
+  /// This model with [states].
+  WiredModel withStates(List<StateDef> states) => WiredModel(
+    name: name,
+    displayAs: displayAs,
+    nodes: nodes,
+    minX: minX,
+    minY: minY,
+    width: width,
+    height: height,
+    states: states,
+  );
 
   /// Builds a [WiredModel] from a list of nodes by computing the bounding
   /// box, so every native-shape geometry function can just hand back a flat

@@ -41,6 +41,19 @@ Firmware for the devices lives in their own repos:
    right, bottom to top, or center outwards). **Apply this effect to all
    models** copies one effect to every prop. Effects are timed so the loop
    repeats without a jump.
+   **State (from xModel)** lights the states defined on the model in xLights
+   (Model > States, saved in its `.xmodel`), such as the faces of a singing
+   pumpkin or the digits of a clock. States are picked by name, and every
+   `sN` with that name lights together. **All at once** lights every state;
+   **Cycle** counts through the numbers the names end with at the speed
+   setting ("1", "2", ... "10"), as far as any of the model's definitions
+   goes. A number with no state shows nothing, so a "Flap" with only 1 and
+   3 goes up, down, up, down. Names without a number come last. **Draw
+   over** lights another definition first, such as a "Static" full picture,
+   so an animation's black states switch parts of it off. If the state
+   definition has its own colors, it uses them.
+   Turn off **Use the state colors from xLights** to light every state in
+   Color 1 instead.
 4. **Export**: **Write to SD card…** (desktop, Chrome, Edge) or **Save as
    ZIP…** (anywhere), then put the card in the controller.
 

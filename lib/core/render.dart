@@ -53,7 +53,10 @@ class ModelRenderer {
     if (out.length != model.nodeCount * 3) out = Uint8List(model.nodeCount * 3);
     final palId = s.palette == 'default' ? info.defaultPalette : s.palette;
     final media = s.mediaId == null ? null : mediaOf?.call(s.mediaId!);
-    _effect!.render(Ctx(_input!, s, f, out, Pal(palId, s.colors), media));
+    _effect!.render(
+      Ctx(_input!, s, f, out, Pal(palId, s.colors), media)
+        ..states = model.states,
+    );
     return out;
   }
 }

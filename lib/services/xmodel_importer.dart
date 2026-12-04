@@ -1,5 +1,6 @@
 import 'package:xml/xml.dart';
 
+import '../core/states.dart';
 import '../models/wired_model.dart';
 import 'geometry/arches_geometry.dart';
 import 'geometry/circle_geometry.dart';
@@ -88,7 +89,10 @@ WiredModel importXModel(String xml) {
   final displayAs = (root.getAttribute('DisplayAs') ?? '').toLowerCase();
 
   if (tag == 'custommodel' || displayAs == 'custom') {
-    return WiredModel.fromCustomGrid(_importCustomGrid(root), name: name);
+    return _withStates(
+      WiredModel.fromCustomGrid(_importCustomGrid(root), name: name),
+      root,
+    );
   }
   if (tag == 'dmxmodel') {
     throw XModelImportException(
@@ -121,7 +125,16 @@ WiredModel importXModel(String xml) {
   if (model.nodes.isEmpty) {
     throw XModelImportException('No pixel data found in this model.');
   }
-  return model;
+  return _withStates(model, root);
+}
+
+WiredModel _withStates(WiredModel m, XmlElement root) {
+  var maxNode = 0;
+  for (final n in m.nodes) {
+    if (n.node > maxNode) maxNode = n.node;
+  }
+  final states = parseStateInfo(root, maxNode);
+  return states.isEmpty ? m : m.withStates(states);
 }
 
 CustomGrid _importCustomGrid(XmlElement root) {

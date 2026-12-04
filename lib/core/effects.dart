@@ -11,6 +11,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'media.dart';
+import 'states.dart';
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
@@ -25,6 +26,10 @@ class EffectSettings {
     this.reverse = false,
     this.mediaId,
     this.fit = 'stretch',
+    this.stateDef = '',
+    this.stateName = '',
+    this.stateColors = true,
+    this.stateBase = '',
   }) : colors = colors ?? [0xFF0000, 0x000000, 0x0000FF];
 
   String effect;
@@ -37,6 +42,19 @@ class EffectSettings {
   String? mediaId; // MediaClip id for the media effect
   String fit; // how media maps onto the model, see [mediaFits]
 
+  /// The model state definition the State effect shows, and the state in it:
+  /// empty lights every state at once, [stateCycle] steps through them.
+  String stateDef;
+  String stateName;
+
+  /// Use the colors set on the states in xLights, when it has them; off
+  /// lights every state in Color 1.
+  bool stateColors;
+
+  /// Another state definition lit (all at once) underneath, e.g. the
+  /// "Static" full picture an animation's states draw over; '' for none.
+  String stateBase;
+
   Map<String, dynamic> toJson() => {
     'effect': effect,
     'speed': speed,
@@ -47,6 +65,10 @@ class EffectSettings {
     'reverse': reverse,
     'mediaId': ?mediaId,
     'fit': fit,
+    if (stateDef.isNotEmpty) 'stateDef': stateDef,
+    if (stateName.isNotEmpty) 'stateName': stateName,
+    if (!stateColors) 'stateColors': false,
+    if (stateBase.isNotEmpty) 'stateBase': stateBase,
   };
 
   factory EffectSettings.fromJson(Map<String, dynamic> j) => EffectSettings(
@@ -71,6 +93,10 @@ class EffectSettings {
     reverse: j['reverse'] == true,
     mediaId: j['mediaId'] as String?,
     fit: mediaFits.containsKey(j['fit']) ? j['fit'] as String : 'stretch',
+    stateDef: j['stateDef'] as String? ?? '',
+    stateName: j['stateName'] as String? ?? '',
+    stateColors: j['stateColors'] != false,
+    stateBase: j['stateBase'] as String? ?? '',
   );
 
   EffectSettings copy() => EffectSettings.fromJson(toJson());
@@ -351,6 +377,9 @@ class Ctx {
   final Uint8List out;
   final Pal pal;
   final MediaClip? media;
+
+  /// The model's state definitions, for the State effect.
+  List<StateDef> states = const [];
 
   int get c1 => s.colors[0];
   int get c2 => s.colors[1];
@@ -803,6 +832,15 @@ final List<EffectInfo> effects = [
   ),
 
   EffectInfo(
+    'state',
+    'State (from xModel)',
+    () => _Fn(_renderState),
+    intensityLabel: '—',
+    colorSlots: const [0],
+    usesPalette: false,
+  ),
+
+  EffectInfo(
     'wave',
     'Color Waves',
     () => _Fn((c) {
@@ -819,6 +857,66 @@ final List<EffectInfo> effects = [
     colorSlots: const <int>[],
   ),
 ];
+
+/// [EffectSettings.stateName] that steps through the states one at a time.
+const stateCycle = '<cycle>';
+
+/// The model state definition [s] names: the one called [EffectSettings.stateDef],
+/// else the model's first.
+StateDef? stateDefOf(List<StateDef> defs, EffectSettings s) {
+  for (final d in defs) {
+    if (d.name == s.stateDef) return d;
+  }
+  return defs.isEmpty ? null : defs.first;
+}
+
+/// Lights the nodes of the chosen model state, in its own color when the
+/// definition has custom colors and [EffectSettings.stateColors] is on, else
+/// Color 1. States are chosen by name, so every `sN` with that name lights
+/// together. No name lights them all at once (a later state wins where they
+/// share nodes); [stateCycle] steps through [StateDef.cycle], one per beat at
+/// the speed setting. [EffectSettings.stateBase] is drawn underneath.
+void _renderState(Ctx c) {
+  c.fill(0);
+  final def = stateDefOf(c.states, c.s);
+  if (def == null || def.states.isEmpty) return;
+  void draw(StateDef d, Iterable<ModelState> states) {
+    for (final st in states) {
+      final own = c.s.stateColors && d.customColors && st.color != null;
+      final color = own ? st.color! : c.c1;
+      for (final i in st.nodes) {
+        if (i < c.g.n) c.set(i, color);
+      }
+    }
+  }
+
+  // The base picture first; the chosen states (black ones too) draw over it.
+  for (final b in c.states) {
+    if (b.name == c.s.stateBase && b != def) draw(b, b.states);
+  }
+  if (c.s.stateName.isEmpty) {
+    draw(def, def.states);
+  } else if (c.s.stateName == stateCycle) {
+    // Count as far as any of the model's definitions does, so a sparse one
+    // (only 1 and 3) keeps the same beat as the rest.
+    (int, int)? range;
+    for (final d in c.states) {
+      final r = d.numberRange;
+      if (r == null) continue;
+      range = range == null
+          ? r
+          : (
+              r.$1 < range.$1 ? r.$1 : range.$1,
+              r.$2 > range.$2 ? r.$2 : range.$2,
+            );
+    }
+    final steps = def.cycle(range);
+    final step = steps[c.cycles(2).floor() % steps.length];
+    if (step.isNotEmpty) draw(def, def.named(step));
+  } else {
+    draw(def, def.named(c.s.stateName));
+  }
+}
 
 /// Samples the clip at each node. Speed 128 plays at the clip's own rate
 /// (0.25x .. 4x either side); the rate is nudged so a whole number of plays

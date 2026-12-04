@@ -20,6 +20,10 @@ class ModelPanel extends StatelessWidget {
     final e = m.effect;
     final info = effectById(e.effect);
     final isMedia = info.id == 'media';
+    final isState = info.id == 'state';
+    // The State effect ignores Color 1 while it uses xLights' state colors.
+    final statesOwnColors =
+        e.stateColors && (stateDefOf(m.states, e)?.customColors ?? false);
     void edit(VoidCallback f) {
       f();
       state.changed();
@@ -198,6 +202,7 @@ class ModelPanel extends StatelessWidget {
         if (isMedia) ...[
           MediaSection(state: state, effect: e, onChanged: state.changed),
         ] else ...[
+          if (isState) _StateSection(model: m, edit: edit),
           const SizedBox(height: 4),
           Row(
             children: [
@@ -207,7 +212,9 @@ class ModelPanel extends StatelessWidget {
                   child: _Swatch(
                     label: const ['Fx', 'Bg', 'Cs'][i],
                     color: e.colors[i],
-                    used: usedColorSlots(e).contains(i),
+                    used:
+                        usedColorSlots(e).contains(i) &&
+                        !(isState && statesOwnColors),
                     effectName: info.name,
                     onTap: () async {
                       final c = await pickColor(context, e.colors[i]);
@@ -217,32 +224,34 @@ class ModelPanel extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 8),
-          _Drop<String>(
-            label: 'Palette',
-            value: e.palette,
-            items: {
-              for (final MapEntry(:key, :value) in palettes.entries)
-                key: key == 'default'
-                    ? 'Default (${palettes[info.defaultPalette]!.$1})'
-                    : value.$1,
-            },
-            onChanged: (v) => edit(() => e.palette = v),
-          ),
-          const SizedBox(height: 8),
-          _Drop<String>(
-            label: 'Direction',
-            value: e.mapping,
-            items: mappings,
-            onChanged: (v) => edit(() => e.mapping = v),
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            title: const Text('Reverse'),
-            value: e.reverse,
-            onChanged: (v) => edit(() => e.reverse = v),
-          ),
+          if (!isState) ...[
+            const SizedBox(height: 8),
+            _Drop<String>(
+              label: 'Palette',
+              value: e.palette,
+              items: {
+                for (final MapEntry(:key, :value) in palettes.entries)
+                  key: key == 'default'
+                      ? 'Default (${palettes[info.defaultPalette]!.$1})'
+                      : value.$1,
+              },
+              onChanged: (v) => edit(() => e.palette = v),
+            ),
+            const SizedBox(height: 8),
+            _Drop<String>(
+              label: 'Direction',
+              value: e.mapping,
+              items: mappings,
+              onChanged: (v) => edit(() => e.mapping = v),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text('Reverse'),
+              value: e.reverse,
+              onChanged: (v) => edit(() => e.reverse = v),
+            ),
+          ],
         ],
         const SizedBox(height: 4),
         OutlinedButton.icon(
@@ -638,6 +647,105 @@ class _AddressInfo extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Picks the model state definition and the state the State effect shows.
+class _StateSection extends StatelessWidget {
+  const _StateSection({required this.model, required this.edit});
+  final LayoutModel model;
+  final void Function(VoidCallback) edit;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = model.effect;
+    final def = stateDefOf(model.states, e);
+    if (def == null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Text(
+          'This model has no states. Import its .xmodel with state '
+          'definitions (set up in xLights under its States).',
+          style: TextStyle(
+            fontSize: 12,
+            color: Theme.of(context).colorScheme.error,
+          ),
+        ),
+      );
+    }
+    final names = def.names;
+    final name = e.stateName == stateCycle || names.contains(e.stateName)
+        ? e.stateName
+        : '';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 4),
+        if (model.states.length > 1) ...[
+          _Drop<String>(
+            label: 'State definition',
+            value: def.name,
+            items: {for (final d in model.states) d.name: d.name},
+            onChanged: (v) => edit(() {
+              e.stateDef = v;
+              e.stateName = '';
+            }),
+          ),
+          const SizedBox(height: 8),
+        ],
+        _Drop<String>(
+          label: 'State',
+          value: name,
+          items: {
+            '': 'All at once',
+            stateCycle: 'Cycle, one at a time (speed sets the pace)',
+            for (final n in names) n: n,
+          },
+          onChanged: (v) => edit(() {
+            e.stateDef = def.name;
+            e.stateName = v;
+          }),
+        ),
+        if (model.states.length > 1) ...[
+          const SizedBox(height: 8),
+          _Drop<String>(
+            label: 'Draw over',
+            value: model.states.any((d) => d.name == e.stateBase && d != def)
+                ? e.stateBase
+                : '',
+            items: {
+              '': 'Nothing (rest of the model off)',
+              for (final d in model.states)
+                if (d != def) d.name: '${d.name} (all states)',
+            },
+            onChanged: (v) => edit(() => e.stateBase = v),
+          ),
+        ],
+        if (def.customColors)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text('Use the state colors from xLights'),
+            subtitle: Text(
+              e.stateColors
+                  ? 'Off to light every state in Color 1 (Fx)'
+                  : 'Every state lights in Color 1 (Fx)',
+            ),
+            value: e.stateColors,
+            onChanged: (v) => edit(() => e.stateColors = v),
+          )
+        else
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text(
+              'Lights in Color 1 (Fx). Its states have no colors of '
+              'their own in xLights.',
+              style: TextStyle(fontSize: 12),
+            ),
+          ),
+        const SizedBox(height: 4),
+      ],
     );
   }
 }
