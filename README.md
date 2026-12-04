@@ -1,5 +1,7 @@
 # SB Show Builder
 
+[![Build](https://github.com/computergeek1507/sb_show_builder/actions/workflows/build.yml/badge.svg)](https://github.com/computergeek1507/sb_show_builder/actions/workflows/build.yml)
+
 Builds a standalone, looping light show for the **SB Pixel 16** without xLights.
 Place props on a layout, wire them to ports, pick a WLED-style effect for each,
 and write an SD card. The controller plays it forever on power-up, with no
@@ -250,6 +252,17 @@ of the same tool; all of them write identical files. Its tabs:
   the matching `.mp3` / `.wav` into `/sequences`. *Export for* an SB Pixel 16
   writes only that controller's channels instead.
 - **Playlists** and **Schedule**: `playlists/*.json` and `schedule.json`.
+- **Set up an SB Pixel 16…** (Outputs tab): pick an E1.31 or DDP controller
+  from the show and the app works out the SB Pixel 16's input (protocol,
+  universes) and each port's pixel count, start channel, null pixels,
+  grouping, brightness and color order from the models wired to it in
+  `xlights_rgbeffects.xml`, shows them as a table, and sends them to the
+  controller (also replacing a `config.json` on its card, which would
+  otherwise override them at boot), then reboots it. Port sizes come from the
+  models' shapes where simple, otherwise from the gap to the next model.
+  Ports past 16, more than 340 pixels on a port, and a port whose models
+  aren't one continuous channel range are refused; smart remotes and end
+  nulls get warnings. **Copy config JSON** gives the same settings as text.
 - **Player update**: copies an SB Player firmware (`SBPlayer.ino.bin`) or web
   pages (`littlefs.bin`) image to the card root, after checking it is the right
   kind of ESP32-P4 image; the player installs it at its next boot.
@@ -300,3 +313,12 @@ Releases:
 
 The icon is drawn by `assets/icon/make_icon.py` (Pillow). Regenerate the
 platform icons with `dart run flutter_launcher_icons`.
+
+## License
+
+Licensed under **CC BY-NC 4.0** (see [LICENSE](LICENSE)), like the
+[SB Pixel 16](https://github.com/computergeek1507/sb_pixel_16) and
+[SB Player](https://github.com/computergeek1507/sb_player_esp): free to share
+and adapt for non-commercial use with attribution.
+
+Copyright © 2025 Scott Hanson.

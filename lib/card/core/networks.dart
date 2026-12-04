@@ -18,6 +18,13 @@ class Controller {
   final List<(int universe, int size)> universes = [];
   bool keepNumbers = true; // DDP "Keep Channel Numbers"
 
+  /// xLights sizes the controller to exactly the channels its models use.
+  bool autoSize = false;
+
+  /// Brightness xLights applies to ports that don't set their own, when it
+  /// has full control of the controller; null otherwise.
+  int? defaultBrightness;
+
   bool get usable => protocol == 'E131' || protocol == 'DDP';
 
   String get universeText {
@@ -75,6 +82,13 @@ List<Controller> parseNetworks(String xmlText) {
       );
       for (final n in nets) {
         _addNetwork(c, n);
+      }
+      c.autoSize = el.getAttribute('AutoSize') == '1';
+      if ((el.getAttribute('FullxLightsControl') ?? '').toUpperCase() ==
+          'TRUE') {
+        c.defaultBrightness = int.tryParse(
+          el.getAttribute('DefaultBrightnessUnderFullControl') ?? '',
+        );
       }
       out.add(c);
       prevKey = null;

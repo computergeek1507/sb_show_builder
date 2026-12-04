@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'card_state.dart';
 import 'core/card.dart';
 import 'io/fs.dart';
+import 'pixel16_dialog.dart';
 
 /// Shows the message an action returned, if any.
 void report(BuildContext context, String? message) {
@@ -274,14 +275,26 @@ class OutputsTab extends StatelessWidget {
               ),
             ),
           const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton(
-              onPressed: state.busy
-                  ? null
-                  : () => run(context, state, state.writeOutputs),
-              child: const Text('Write outputs.json to card'),
-            ),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                key: const ValueKey('pixel16Setup'),
+                icon: const Icon(Icons.settings_input_component, size: 18),
+                label: const Text('Set up an SB Pixel 16…'),
+                onPressed: state.busy || !state.controllers.any((c) => c.usable)
+                    ? null
+                    : () => showPixel16Dialog(context, state),
+              ),
+              FilledButton(
+                onPressed: state.busy
+                    ? null
+                    : () => run(context, state, state.writeOutputs),
+                child: const Text('Write outputs.json to card'),
+              ),
+            ],
           ),
         ],
       ),
