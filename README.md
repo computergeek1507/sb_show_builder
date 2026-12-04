@@ -5,6 +5,14 @@ Place props on a layout, wire them to ports, pick a WLED-style effect for each,
 and write an SD card. The controller plays it forever on power-up, with no
 network needed.
 
+It also prepares cards from an existing **xLights** show (the **xLights** page
+on the left rail, formerly the SB Card Builder): see
+[Card from xLights](#card-from-xlights).
+
+Firmware for the devices lives in their own repos:
+[SB Pixel 16](https://github.com/computergeek1507/sb_pixel_16) and
+[SB Player](https://github.com/computergeek1507/sb_player_esp).
+
 ## What it does
 
 1. **Add models**
@@ -227,6 +235,29 @@ model the same clip with that fit and the picture spans all of them.
 **Open project** loads one. The current project is also autosaved and reopens
 on the next launch.
 
+## Card from xLights
+
+The **xLights** page (left rail) prepares an SD card from an xLights show
+folder, for an SB Player or an SB Pixel 16. It is the former Flutter SB Card
+Builder from the sb_player_esp repo, which still has the Python and Qt versions
+of the same tool; all of them write identical files. Its tabs:
+
+- **Outputs**: reads `xlights_networks.xml` and writes `outputs.json` (E1.31
+  and DDP controllers). The player imports it at the next boot and renames it
+  to `outputs.imported.json`.
+- **Sequences**: converts xLights `.fseq` files (zstd or zlib compressed,
+  sparse, v1 or v2) to the uncompressed FSEQ v2 the devices read, and copies
+  the matching `.mp3` / `.wav` into `/sequences`. *Export for* an SB Pixel 16
+  writes only that controller's channels instead.
+- **Playlists** and **Schedule**: `playlists/*.json` and `schedule.json`.
+- **Player update**: copies an SB Player firmware (`SBPlayer.ino.bin`) or web
+  pages (`littlefs.bin`) image to the card root, after checking it is the right
+  kind of ESP32-P4 image; the player installs it at its next boot.
+
+Its tests in `test/card/` that compare against real shows run only with
+`SB_SHOWS` (xLights show folders) and `SB_REFERENCE` (output of the Python
+tool) set.
+
 ## Run / build
 
 ```
@@ -239,19 +270,19 @@ flutter test                  # SB_NETWORK=1 also runs the live vendor test
 
 ### CI
 
-`.github/workflows/build-show-builder.yml` analyzes and tests the app, then
+`.github/workflows/build.yml` analyzes and tests the app, then
 builds the Windows and web versions as downloadable artifacts. On pushes to
 `main` it also publishes the web app to
-https://computergeek1507.github.io/sb_pixel_16/. GitHub Pages must be set to
+https://computergeek1507.github.io/sb_show_builder/. GitHub Pages must be set to
 **Source: GitHub Actions** (repo Settings → Pages) once for this to work.
 
 Releases:
 
-- Every push to `main` that changes the app replaces the
-  [`show-builder-latest`](https://github.com/computergeek1507/sb_pixel_16/releases/tag/show-builder-latest)
+- Every push to `main` replaces the
+  [`show-builder-latest`](https://github.com/computergeek1507/sb_show_builder/releases/tag/show-builder-latest)
   pre-release with fresh `SBShowBuilder-windows.zip` and `SBShowBuilder-web.zip` files.
-- Pushing a tag such as `show-builder-v1.0.0` (`git tag show-builder-v1.0.0 &&
-  git push origin show-builder-v1.0.0`) creates a permanent release. The exe
+- Pushing a tag such as `v1.0.0` (`git tag v1.0.0 && git push origin v1.0.0`)
+  creates a permanent release. The exe
   is stamped with version 1.0.0.
 
 ### Web build differences

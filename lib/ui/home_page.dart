@@ -62,7 +62,10 @@ class _HomePageState extends State<HomePage> {
 
   /// Delete, copy/cut/paste and duplicate for the selected model, from
   /// anywhere in the window (see handleLayoutKey).
-  bool _onKey(KeyEvent e) => mounted && handleLayoutKey(context, state, e);
+  bool _onKey(KeyEvent e) =>
+      mounted &&
+      TickerMode.valuesOf(context).enabled && // hidden behind the xLights page
+      handleLayoutKey(context, state, e);
 
   void _snack(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -659,95 +662,106 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(height: 8),
           Row(
             children: [
-              DropdownButton<ExportTarget>(
-                key: const ValueKey('target'),
-                value: st.target,
-                items: const [
-                  DropdownMenuItem(
-                    value: ExportTarget.pixel16,
-                    child: Text('Card for SB Pixel 16'),
-                  ),
-                  DropdownMenuItem(
-                    value: ExportTarget.player,
-                    child: Text('Card for SB Player'),
-                  ),
-                ],
-                onChanged: (v) {
-                  st.target = v ?? ExportTarget.pixel16;
-                  state.changed();
-                },
-              ),
-              const SizedBox(width: 8),
-              TextButton.icon(
-                icon: const Icon(Icons.router_outlined, size: 18),
-                label: Text(
-                  controllers.length == 1
-                      ? 'Controllers…'
-                      : '${controllers.length} controllers…',
-                ),
-                onPressed: () => showControllersDialog(context, state),
-              ),
-              TextButton.icon(
-                key: const ValueKey('scheduleBtn'),
-                icon: const Icon(Icons.schedule, size: 18),
-                label: Text(st.schedule.summary),
-                onPressed: () => showScheduleDialog(context, state),
-              ),
-              const SizedBox(width: 16),
-              const Text('Loop length '),
-              SizedBox(
-                width: 70,
-                child: IntField(
-                  key: const ValueKey('seconds'),
-                  label: 'seconds',
-                  value: st.seconds,
-                  min: 1,
-                  max: 600,
-                  onChanged: (v) {
-                    st.seconds = v;
-                    state.changed();
-                  },
-                ),
-              ),
-              const SizedBox(width: 16),
-              DropdownButton<int>(
-                value: st.stepMs,
-                items: const [
-                  DropdownMenuItem(value: 25, child: Text('40 fps (25 ms)')),
-                  DropdownMenuItem(value: 50, child: Text('20 fps (50 ms)')),
-                ],
-                onChanged: (v) {
-                  st.stepMs = v ?? 25;
-                  state.changed();
-                },
-              ),
-              const SizedBox(width: 16),
-              SizedBox(
-                width: 170,
-                child: TextFormField(
-                  key: ValueKey('fname${state.projectName}'),
-                  initialValue: st.fileName,
-                  maxLength: maxSequenceName,
-                  decoration: const InputDecoration(
-                    labelText: 'Sequence name',
-                    counterText: '',
-                    suffixText: '.fseq',
-                    isDense: true,
-                  ),
-                  onChanged: (v) {
-                    st.fileName = safeFileName(v);
-                    state.changed();
-                  },
-                ),
-              ),
-              const SizedBox(width: 16),
-              Text(
-                '${plan.channels} ch · ${st.frames} frames · '
-                '${(plan.channels * st.frames / (1 << 20)).toStringAsFixed(1)} MB',
-                style: const TextStyle(color: Colors.white60),
-              ),
-              const SizedBox(width: 16),
               Expanded(
+                child: Wrap(
+                  spacing: 16,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    DropdownButton<ExportTarget>(
+                      key: const ValueKey('target'),
+                      value: st.target,
+                      items: const [
+                        DropdownMenuItem(
+                          value: ExportTarget.pixel16,
+                          child: Text('Card for SB Pixel 16'),
+                        ),
+                        DropdownMenuItem(
+                          value: ExportTarget.player,
+                          child: Text('Card for SB Player'),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        st.target = v ?? ExportTarget.pixel16;
+                        state.changed();
+                      },
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.router_outlined, size: 18),
+                      label: Text(
+                        controllers.length == 1
+                            ? 'Controllers…'
+                            : '${controllers.length} controllers…',
+                      ),
+                      onPressed: () => showControllersDialog(context, state),
+                    ),
+                    TextButton.icon(
+                      key: const ValueKey('scheduleBtn'),
+                      icon: const Icon(Icons.schedule, size: 18),
+                      label: Text(st.schedule.summary),
+                      onPressed: () => showScheduleDialog(context, state),
+                    ),
+                    const Text('Loop length'),
+                    SizedBox(
+                      width: 70,
+                      child: IntField(
+                        key: const ValueKey('seconds'),
+                        label: 'seconds',
+                        value: st.seconds,
+                        min: 1,
+                        max: 600,
+                        onChanged: (v) {
+                          st.seconds = v;
+                          state.changed();
+                        },
+                      ),
+                    ),
+                    DropdownButton<int>(
+                      value: st.stepMs,
+                      items: const [
+                        DropdownMenuItem(
+                          value: 25,
+                          child: Text('40 fps (25 ms)'),
+                        ),
+                        DropdownMenuItem(
+                          value: 50,
+                          child: Text('20 fps (50 ms)'),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        st.stepMs = v ?? 25;
+                        state.changed();
+                      },
+                    ),
+                    SizedBox(
+                      width: 170,
+                      child: TextFormField(
+                        key: ValueKey('fname${state.projectName}'),
+                        initialValue: st.fileName,
+                        maxLength: maxSequenceName,
+                        decoration: const InputDecoration(
+                          labelText: 'Sequence name',
+                          counterText: '',
+                          suffixText: '.fseq',
+                          isDense: true,
+                        ),
+                        onChanged: (v) {
+                          st.fileName = safeFileName(v);
+                          state.changed();
+                        },
+                      ),
+                    ),
+                    Text(
+                      '${plan.channels} ch · ${st.frames} frames · '
+                      '${(plan.channels * st.frames / (1 << 20)).toStringAsFixed(1)} MB',
+                      style: const TextStyle(color: Colors.white60),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 320),
                 child: issues.isEmpty
                     ? const Text(
                         'Ready to export',
