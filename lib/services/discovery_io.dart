@@ -27,30 +27,50 @@ Future<List<InternetAddress>> broadcastTargets() async {
   return [for (final s in out) InternetAddress(s)];
 }
 
-/// Broadcasts a discovery request and collects the answers for [timeout].
-/// Asks three times in case a packet is lost. One entry per device (by MAC,
-/// or by IP for a device without one), sorted by kind then name.
-Future<List<FoundDevice>> discoverDevices({
-  Duration timeout = const Duration(seconds: 2),
+/// Broadcasts [message] to [port] and collects every reply [parse] accepts,
+/// for [timeout]. Asks three times in case a packet is lost. Shared by
+/// [discoverDevices] and [discoverFppDevices], which each parse and dedupe
+/// their own replies.
+///
+/// [bindPort] is the local port the listening/sending socket binds to -
+/// 0 (the default) picks an ephemeral one, right for a device that replies
+/// to the packet's source port. [discoverFppDevices] binds to a fixed port
+/// instead, since FPP's own devices always reply to their well-known
+/// control port, not to the prober's source port.
+Future<List<T>> _broadcastAndCollect<T>({
+  required int port,
+  required List<int> message,
+  required T? Function(List<int> data, String fromIp) parse,
+  required Duration timeout,
   List<InternetAddress>? targets,
-  int port = sbDiscoveryPort,
+  int bindPort = 0,
 }) async {
-  final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+  RawDatagramSocket socket;
+  try {
+    socket = await RawDatagramSocket.bind(
+      InternetAddress.anyIPv4,
+      bindPort,
+      reuseAddress: true,
+    );
+  } catch (_) {
+    // The fixed port is already taken (e.g. a real FPP daemon running on
+    // this machine): nothing to listen with, so no replies can arrive.
+    return <T>[];
+  }
   socket.broadcastEnabled = true;
-  final found = <String, FoundDevice>{};
+  final found = <T>[];
   final sub = socket.listen((e) {
     if (e != RawSocketEvent.read) return;
     for (var d = socket.receive(); d != null; d = socket.receive()) {
-      final dev = parseDiscoveryReply(d.data, d.address.address);
-      if (dev != null) found[dev.mac.isEmpty ? dev.ip : dev.mac] = dev;
+      final dev = parse(d.data, d.address.address);
+      if (dev != null) found.add(dev);
     }
   });
   final to = targets ?? await broadcastTargets();
-  final msg = ascii.encode(sbDiscoveryMagic);
   void ask() {
     for (final t in to) {
       try {
-        socket.send(msg, t, port);
+        socket.send(message, t, port);
       } catch (_) {
         // Unreachable network on one adapter: the others still go out.
       }
@@ -68,8 +88,57 @@ Future<List<FoundDevice>> discoverDevices({
   }
   await sub.cancel();
   socket.close();
+  return found;
+}
+
+/// Broadcasts a discovery request and collects the answers for [timeout].
+/// One entry per device (by MAC, or by IP for a device without one), sorted
+/// by kind then name.
+Future<List<FoundDevice>> discoverDevices({
+  Duration timeout = const Duration(seconds: 2),
+  List<InternetAddress>? targets,
+  int port = sbDiscoveryPort,
+}) async {
+  final replies = await _broadcastAndCollect<FoundDevice>(
+    port: port,
+    message: ascii.encode(sbDiscoveryMagic),
+    parse: parseDiscoveryReply,
+    timeout: timeout,
+    targets: targets,
+  );
+  final found = <String, FoundDevice>{};
+  for (final d in replies) {
+    found[d.mac.isEmpty ? d.ip : d.mac] = d;
+  }
   return found.values.toList()..sort((a, b) {
     final k = a.kind.index.compareTo(b.kind.index);
     return k != 0 ? k : a.name.toLowerCase().compareTo(b.name.toLowerCase());
   });
+}
+
+/// Finds Falcon and Genius/Experience controllers using FPP's own ping
+/// protocol (see [parseFppReply]). One entry per IP (this protocol carries
+/// no MAC), sorted by name. [bindPort] defaults to [port] - FPP devices
+/// reply to their fixed control port, not to the prober's source port, so
+/// the two normally have to match.
+Future<List<FoundDevice>> discoverFppDevices({
+  Duration timeout = const Duration(seconds: 2),
+  List<InternetAddress>? targets,
+  int port = fppDiscoveryPort,
+  int? bindPort,
+}) async {
+  final replies = await _broadcastAndCollect<FoundDevice>(
+    port: port,
+    bindPort: bindPort ?? port,
+    message: buildFppDiscoverPing(),
+    parse: parseFppReply,
+    timeout: timeout,
+    targets: targets,
+  );
+  final found = <String, FoundDevice>{};
+  for (final d in replies) {
+    found[d.ip] = d;
+  }
+  return found.values.toList()
+    ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 }

@@ -8,3 +8,10 @@ Future<List<FoundDevice>> discoverDevices({
   List<Object>? targets,
   int port = sbDiscoveryPort,
 }) async => const [];
+
+Future<List<FoundDevice>> discoverFppDevices({
+  Duration timeout = const Duration(seconds: 2),
+  List<Object>? targets,
+  int port = fppDiscoveryPort,
+  int? bindPort,
+}) async => const [];

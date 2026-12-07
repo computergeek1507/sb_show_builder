@@ -29,11 +29,43 @@ bool isShowPlayer(Show show, FoundDevice d) {
   return s.playerMac.isEmpty && s.playerIp == d.ip;
 }
 
-/// Points [c] at the SB Pixel 16 [d]: its IP and MAC, and the SB Pixel 16 type.
+/// Best-guess [ControllerModel.id] for a Falcon or Genius board found by
+/// FPP discovery, from the free-text model name in its ping reply (e.g.
+/// "Falcon F16V4", "Experience G16Pro"). Null if nothing matches closely
+/// enough to be worth guessing - the user picks a model by hand instead.
+String? _fppModelIdFor(FoundDevice d) {
+  final m = d.model.toUpperCase();
+  switch (d.kind) {
+    case DeviceKind.falcon:
+      if (m.contains('F48V5')) return 'falcon_f48v5';
+      if (m.contains('F48V4')) return 'falcon_f48v4';
+      if (m.contains('F48')) return 'falcon_f48';
+      if (m.contains('F16V5')) return 'falcon_f16v5';
+      if (m.contains('F16V4')) return 'falcon_f16v4';
+      if (m.contains('F16V3')) return 'falcon_f16v3';
+      return null;
+    case DeviceKind.genius:
+      if (m.contains('PRO32') || m.contains('PRO 32')) return 'genius_pro32';
+      if (m.contains('PRO16') || m.contains('PRO 16')) return 'genius_pro16';
+      if (m.contains('GP16') || m.contains('PIXEL 16')) return 'genius_p16';
+      if (m.contains('GP8') || m.contains('PIXEL 8')) return 'genius_p8';
+      return null;
+    default:
+      return null;
+  }
+}
+
+/// Points [c] at the controller [d]: its IP and MAC, and its model, when
+/// Discover can tell what it is.
 void assignController(Controller c, FoundDevice d) {
   c.ip = d.ip;
   c.mac = d.mac;
-  if (d.kind == DeviceKind.sbPixel16) c.modelId = sbPixel16Id;
+  if (d.kind == DeviceKind.sbPixel16) {
+    c.modelId = sbPixel16Id;
+  } else {
+    final id = _fppModelIdFor(d);
+    if (id != null) c.modelId = id;
+  }
 }
 
 /// Makes [d] the show's SB Player.
@@ -72,8 +104,11 @@ class _DiscoverDialogState extends State<_DiscoverDialog> {
       _error = null;
     });
     try {
-      final list = await discoverDevices();
-      if (mounted) setState(() => _found = list);
+      final results = await Future.wait([
+        discoverDevices(),
+        discoverFppDevices(),
+      ]);
+      if (mounted) setState(() => _found = [for (final r in results) ...r]);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -119,11 +154,14 @@ class _DiscoverDialogState extends State<_DiscoverDialog> {
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(
                   _error ??
-                      'No SB Pixel 16 or SB Player answered. Check that it is '
-                          'powered and on the same network as this computer '
-                          '(discovery does not cross routers), and that its '
-                          'firmware has discovery (SB Pixel 16 build 22 or '
-                          'later, SB Player build 2 or later).',
+                      'No SB Pixel 16, SB Player, Falcon or Genius answered. '
+                          'Check that it is powered and on the same network '
+                          'as this computer (discovery does not cross '
+                          'routers), and that its firmware has discovery (SB '
+                          'Pixel 16 build 22 or later, SB Player build 2 or '
+                          'later; every Falcon and Genius board supports it). '
+                          'ESPixelStick cannot be found this way - enter its '
+                          'IP by hand.',
                   style: small,
                 ),
               )

@@ -27,6 +27,131 @@ void main() {
     expect(parseDiscoveryReply([0xff, 0xfe], '1.2.3.4'), isNull);
   });
 
+  // A real FPP v4 ping reply, built the way CreatePingPacket does (see
+  // MultiSync.cpp): 7-byte header, then a 359-byte fixed-layout payload.
+  List<int> fppReply({
+    required int type,
+    String hostname = '',
+    String model = '',
+    String version = '',
+    int discover = 0,
+  }) {
+    const extraLen = 294 + 64 + 1;
+    final out = List<int>.filled(7 + extraLen, 0);
+    out[0] = 0x46;
+    out[1] = 0x50;
+    out[2] = 0x50;
+    out[3] = 0x44;
+    out[4] = 4;
+    out[5] = extraLen & 0xFF;
+    out[6] = (extraLen >> 8) & 0xFF;
+    final extra = 7;
+    out[extra] = 4;
+    out[extra + 1] = discover;
+    out[extra + 2] = type;
+    void putStr(int offset, String s) {
+      for (var i = 0; i < s.length; i++) {
+        out[extra + offset + i] = s.codeUnitAt(i);
+      }
+    }
+
+    putStr(12, hostname);
+    putStr(77, version);
+    putStr(118, model);
+    return out;
+  }
+
+  test('parses a Falcon FPP ping reply', () {
+    final d = parseFppReply(
+      fppReply(
+        type: 0x88, // kSysTypeFalconF16v4
+        hostname: 'Falcon-ABCD',
+        model: 'Falcon F16V4',
+        version: '5.11',
+      ),
+      '10.0.0.30',
+    )!;
+    expect(d.kind, DeviceKind.falcon);
+    expect(d.ip, '10.0.0.30');
+    expect(d.name, 'Falcon-ABCD');
+    expect(d.model, 'Falcon F16V4');
+    expect(d.version, '5.11');
+    expect(d.mac, '');
+    expect(d.kindLabel, 'Falcon F16V4');
+  });
+
+  test('parses a Genius/Experience FPP ping reply', () {
+    final d = parseFppReply(
+      fppReply(
+        type: 0xA3,
+        model: 'Experience G16Pro',
+      ), // kSysTypeExperienceG16Pro
+      '10.0.0.31',
+    )!;
+    expect(d.kind, DeviceKind.genius);
+    expect(d.model, 'Experience G16Pro');
+  });
+
+  test('ignores a real FPP instance and other non-configurable replies', () {
+    // Below 0x80 is a real FPP instance, not a controller this app can
+    // configure.
+    expect(parseFppReply(fppReply(type: 0x0d), '1.2.3.4'), isNull);
+    // WLED and Twinkly also speak this protocol but aren't configurable here.
+    expect(parseFppReply(fppReply(type: 0xFB), '1.2.3.4'), isNull);
+  });
+
+  test('ignores a discover probe (not a reply) and malformed packets', () {
+    expect(
+      parseFppReply(fppReply(type: 0x88, discover: 1), '1.2.3.4'),
+      isNull,
+      reason: 'our own broadcast, looped back',
+    );
+    expect(parseFppReply(utf8.encode('SBDISCOVER'), '1.2.3.4'), isNull);
+    expect(parseFppReply([0xff, 0xfe], '1.2.3.4'), isNull);
+  });
+
+  test('finds a Falcon answering FPP discovery on the loopback', () async {
+    final dev = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    // A free port for our own replies: real FPP devices reply to their
+    // fixed control port, not to the probe's source port, so this uses a
+    // *different* fixed port than dev's own, matching that.
+    final probe = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final ourPort = probe.port;
+    probe.close();
+    dev.listen((e) {
+      final d = dev.receive();
+      if (d != null && d.data[4] == 4) {
+        dev.send(
+          fppReply(type: 0x88, hostname: 'Falcon-ABCD', model: 'Falcon F16V4'),
+          InternetAddress.loopbackIPv4,
+          ourPort,
+        );
+      }
+    });
+    final found = await discoverFppDevices(
+      timeout: const Duration(milliseconds: 400),
+      targets: [InternetAddress.loopbackIPv4],
+      port: dev.port,
+      bindPort: ourPort,
+    );
+    dev.close();
+    expect(found, hasLength(1));
+    expect(found.single.kind, DeviceKind.falcon);
+    expect(found.single.model, 'Falcon F16V4');
+  });
+
+  test('assigns a Falcon model id from its FPP model name', () {
+    final show = Show();
+    final c = show.controllers.first;
+    final d = parseFppReply(
+      fppReply(type: 0x89, model: 'Falcon F48V4'), // kSysTypeFalconF48v4
+      '10.0.0.32',
+    )!;
+    assignController(c, d);
+    expect(c.ip, '10.0.0.32');
+    expect(c.modelId, 'falcon_f48v4');
+  });
+
   test('normalizeMac', () {
     expect(normalizeMac('aabbccddeeff'), 'AA:BB:CC:DD:EE:FF');
     expect(normalizeMac('AA-BB-CC-DD-EE-FF'), 'AA:BB:CC:DD:EE:FF');
