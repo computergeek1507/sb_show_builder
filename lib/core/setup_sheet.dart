@@ -148,6 +148,7 @@ String buildSetupSheet(ControllerPlan cp, {required String sequence}) {
       line('  sb_pixel_16/<name>/config.json to the controller\'s SD card.');
     case AutoConfig.falconV4:
     case AutoConfig.genius:
+    case AutoConfig.espixelStick:
       line('- Upload to device sets this up automatically.');
   }
   return b.toString();

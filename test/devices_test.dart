@@ -523,6 +523,164 @@ void main() {
     });
   });
 
+  group('ESPixelStick', () {
+    /// A plausible V4 input_config.json: channel "0" offers "0"=DDP,
+    /// "1"=E1.31 and "2"="FPP Remote" (found by its fseqfilename field), and
+    /// currently has E1.31 selected.
+    Map<String, dynamic> espInputConfig() => {
+      'input_config': {
+        'channels': {
+          '0': {
+            'type': 1,
+            '0': {'type': 'DDP'},
+            '1': {'type': 'E1.31', 'universe': 0, 'universe_limit': 512},
+            '2': {
+              'type': 'FPP Remote',
+              'fseqfilename': '',
+              'SyncOffset': 0,
+              'SendFppSync': true,
+              'FPPoverride': false,
+              'BlankOnStop': false,
+            },
+          },
+        },
+      },
+    };
+
+    /// A plausible V4 output_config.json with 4 ports: "0" currently a pixel
+    /// driver (ws2811, found by its pixel_count field), "1" currently
+    /// Disabled but offers a pixel driver too, "2" Serial-only (no pixel
+    /// driver at all, so it must be left alone), and a non-numeric stray key
+    /// ("scan") some firmware versions keep alongside the port indices.
+    Map<String, dynamic> espOutputConfig() => {
+      'output_config': {
+        'channels': {
+          'scan': {'DetectEnabled': false},
+          '0': {
+            'type': 3,
+            '3': {
+              'type': 'WS2811',
+              'pixel_count': 50,
+              'group_size': 1,
+              'color_order': 'rgb',
+              'brightness': 100,
+              'zig_size': 0,
+              'gamma': 2.2,
+              'prependnullcount': 0,
+              'appendnullcount': 0,
+            },
+          },
+          '1': {
+            'type': 0,
+            '0': {'type': 'Disabled'},
+            '1': {
+              'type': 'WS2811',
+              'pixel_count': 1,
+              'group_size': 1,
+              'color_order': 'grb',
+              'brightness': 0,
+            },
+          },
+          '2': {
+            'type': 0,
+            '0': {'type': 'Serial', 'baudrate': 115200},
+          },
+        },
+      },
+    };
+
+    test('input config switches to FPP Remote and selects the file', () {
+      final cfg = espixelStickInputConfig(espInputConfig(), 'show.fseq');
+      final ch0 = cfg['input_config']['channels']['0'];
+      expect(ch0['type'], 2, reason: 'switched to the FPP Remote option');
+      expect(ch0['2']['fseqfilename'], 'show.fseq');
+      expect(ch0['2']['FPPoverride'], true);
+      expect(ch0['2']['SendFppSync'], false);
+      // Untouched options are left exactly as they were.
+      expect(ch0['1']['universe'], 0);
+    });
+
+    test('input config fails cleanly when there is no local player mode', () {
+      expect(
+        () => espixelStickInputConfig({
+          'input_config': {
+            'channels': {'0': {'type': 0, '0': {'type': 'DDP'}}},
+          },
+        }, 'show.fseq'),
+        throwsA(
+          isA<UploadException>().having(
+            (e) => e.message,
+            'message',
+            contains('local FSEQ player'),
+          ),
+        ),
+      );
+    });
+
+    test('output config sets pixel ports and leaves non-pixel ones alone', () {
+      final c = Controller(modelId: 'espixelstick_v4', ip: '10.0.0.6');
+      final show = Show(
+        controllers: [c],
+        settings: ShowSettings(target: ExportTarget.espixelStick),
+        models: [on(c, strip(60, 'Z'), port: 1, px: 60)],
+      );
+      final cp = planPorts(show).controllers.first;
+      final cfg = espixelStickOutputConfig(espOutputConfig(), cp);
+      final channels = cfg['output_config']['channels'];
+      expect(channels['scan'], {'DetectEnabled': false}, reason: 'untouched');
+      expect(channels['0']['type'], 3, reason: 'port 1 has a model: kept on its pixel mode');
+      expect(channels['0']['3']['pixel_count'], 60);
+      expect(channels['0']['3']['color_order'], 'rgb');
+      expect(
+        channels['1']['type'],
+        1,
+        reason:
+            'port 2 has no model: switched to its pixel mode anyway, at 0 '
+            'pixels, so later ports keep their channel alignment (as Falcon '
+            'does for its unused ports)',
+      );
+      expect(channels['1']['1']['pixel_count'], 0);
+      expect(
+        channels['2'],
+        espOutputConfig()['output_config']['channels']['2'],
+        reason: 'Serial-only port, no pixel mode to patch - untouched',
+      );
+    });
+
+    test('configure sends output then input config', () async {
+      final calls = <String>[];
+      final client = MockClient((req) async {
+        calls.add('${req.method} ${req.url.path}');
+        if (req.url.path == '/conf/output_config.json' && req.method == 'GET') {
+          return http.Response(jsonEncode(espOutputConfig()), 200);
+        }
+        if (req.url.path == '/conf/input_config.json' && req.method == 'GET') {
+          return http.Response(jsonEncode(espInputConfig()), 200);
+        }
+        if (req.method == 'PUT') return http.Response('{"status":"ok"}', 200);
+        fail('unexpected ${req.method} ${req.url.path}');
+      });
+      final c = Controller(modelId: 'espixelstick_v4', ip: '10.0.0.6');
+      final show = Show(
+        controllers: [c],
+        settings: ShowSettings(target: ExportTarget.espixelStick),
+        models: [on(c, strip(60, 'Z'), port: 1, px: 60)],
+      );
+      final cp = planPorts(show).controllers.first;
+      await EspixelStickDevice('10.0.0.6', client: client).configure(
+        cp,
+        'show.fseq',
+        (_) {},
+      );
+      expect(calls, [
+        'GET /conf/output_config.json',
+        'PUT /conf/output_config.json',
+        'GET /conf/input_config.json',
+        'PUT /conf/input_config.json',
+      ]);
+    });
+  });
+
   group('SB devices', () {
     test('files go up as multipart to /api/files', () async {
       late http.Request seen;

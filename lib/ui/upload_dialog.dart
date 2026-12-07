@@ -146,6 +146,79 @@ class _UploadDialogState extends State<_UploadDialog> {
           '(sb_player_esp after the upload change).',
         );
       }
+    } else if (st.target == ExportTarget.falcon) {
+      final cp = widget.plan.used.first;
+      final c = cp.controller;
+      final s = _begin('${c.name} (${c.model.label}, ${c.ip})');
+      try {
+        final d = FalconV4Device(c.ip);
+        final bytes = widget.files['sequences/$name.fseq']!;
+        _log(s, 'Sending $name.fseq (${(bytes.length / 1024).toStringAsFixed(0)} KB)…');
+        await d.uploadSequence(
+          bytes,
+          '$name.fseq',
+          onProgress: (v) => setState(() => _progress = v),
+        );
+        setState(() => _progress = null);
+        _log(s, 'Setting standalone player mode and pixel ports…');
+        await d.configure(cp, (l) => _log(s, l), standalone: true);
+        _end(
+          s,
+          _Status.ok,
+          'It loops the sequence standalone. Other .fseq files already on it '
+          'still play in turn; remove them on its own web page if you don\'t '
+          'want that.',
+        );
+      } catch (e) {
+        _end(s, _Status.failed, '$e');
+      }
+    } else if (st.target == ExportTarget.genius) {
+      final cp = widget.plan.used.first;
+      final c = cp.controller;
+      final s = _begin('${c.name} (${c.model.label}, ${c.ip})');
+      try {
+        final d = GeniusDevice(c.ip);
+        final bytes = widget.files['sequences/$name.fseq']!;
+        _log(s, 'Sending $name.fseq (${(bytes.length / 1024).toStringAsFixed(0)} KB)…');
+        await d.uploadSequence(
+          bytes,
+          '$name.fseq',
+          onProgress: (v) => setState(() => _progress = v),
+        );
+        setState(() => _progress = null);
+        _log(s, 'Setting standalone player mode and pixel ports…');
+        await d.configure(cp, (l) => _log(s, l), standalone: true);
+        _end(
+          s,
+          _Status.ok,
+          'It loops the sequence standalone.',
+        );
+      } catch (e) {
+        _end(s, _Status.failed, '$e');
+      }
+    } else if (st.target == ExportTarget.espixelStick) {
+      final cp = widget.plan.used.first;
+      final c = cp.controller;
+      final s = _begin('${c.name} (${c.model.label}, ${c.ip})');
+      try {
+        final d = EspixelStickDevice(c.ip);
+        final bytes = widget.files['sequences/$name.fseq']!;
+        _log(s, 'Sending $name.fseq (${(bytes.length / 1024).toStringAsFixed(0)} KB)…');
+        await d.uploadSequence(
+          bytes,
+          '$name.fseq',
+          onProgress: (v) => setState(() => _progress = v),
+        );
+        setState(() => _progress = null);
+        await d.configure(cp, '$name.fseq', (l) => _log(s, l));
+        _end(
+          s,
+          _Status.ok,
+          'It loops the sequence standalone (FPP Remote input mode).',
+        );
+      } catch (e) {
+        _end(s, _Status.failed, '$e');
+      }
     } else {
       final cp = widget.plan.used.first;
       final c = cp.controller;
@@ -254,6 +327,21 @@ String? uploadProblem(Show show, PortPlan plan) {
   final c = plan.used.first.controller;
   if (!isValidIpv4(c.ip)) {
     return 'Enter ${c.name}\'s IP address in Controllers….';
+  }
+  if (st.target == ExportTarget.falcon) {
+    return c.model.autoConfig == AutoConfig.falconV4
+        ? null
+        : 'Only a Falcon V4/V5 plays its own card this way.';
+  }
+  if (st.target == ExportTarget.genius) {
+    return c.model.autoConfig == AutoConfig.genius
+        ? null
+        : 'Only a Genius plays its own card this way.';
+  }
+  if (st.target == ExportTarget.espixelStick) {
+    return c.model.autoConfig == AutoConfig.espixelStick
+        ? null
+        : 'Only an ESPixelStick plays its own card this way.';
   }
   return c.model.autoConfig == AutoConfig.sbPixel16
       ? null

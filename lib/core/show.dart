@@ -301,6 +301,22 @@ enum ExportTarget {
   /// (https://github.com/computergeek1507/sb_player_esp), which streams the
   /// FSEQ to the SB Pixel 16 over E1.31.
   player,
+
+  /// The one controller is a Falcon V4/V5, which the app uploads the FSEQ to
+  /// (PUT /api + POST /upload.cgi, following xLights' Falcon.cpp) so it loops
+  /// it standalone, with no SB Player needed.
+  falcon,
+
+  /// The one controller is a Genius, which the app uploads the FSEQ to
+  /// (GET/PUT /api/config + POST /upload, following xLights' Experience.cpp)
+  /// so it loops it standalone, with no SB Player needed.
+  genius,
+
+  /// The one controller is an ESPixelStick V4, which the app uploads the FSEQ
+  /// to (POST /upload, then GET/PUT /conf/input_config.json and
+  /// /conf/output_config.json - its own web UI's API) so its "FPP Remote"
+  /// input plays it standalone, with no SB Player or actual FPP needed.
+  espixelStick,
 }
 
 /// The SB Player has 8 E1.31 and 8 DDP outputs (MAX_E131_OUTPUTS and
@@ -772,16 +788,24 @@ PortPlan planPorts(Show show) {
 
   final used = plans.where((p) => p.used).toList();
   if (!player) {
+    final (wantAutoConfig, article, name) = switch (show.settings.target) {
+      ExportTarget.falcon => (AutoConfig.falconV4, 'A', 'Falcon V4/V5'),
+      ExportTarget.genius => (AutoConfig.genius, 'A', 'Genius'),
+      ExportTarget.espixelStick => (AutoConfig.espixelStick, 'An', 'ESPixelStick'),
+      _ => (AutoConfig.sbPixel16, 'An', 'SB Pixel 16'),
+    };
     if (used.length > 1) {
       errors.add(
-        'An SB Pixel 16 card holds one controller, but models are on '
+        '$article $name card holds one controller, but models are on '
         '${used.map((p) => p.controller.name).join(', ')}. Choose "Card for '
         'SB Player", or put every model on one controller.',
       );
-    } else if (used.isNotEmpty && !used.single.controller.isSbPixel16) {
+    } else if (used.isNotEmpty &&
+        used.single.controller.model.autoConfig != wantAutoConfig) {
       errors.add(
         '${used.single.controller.name} is a ${used.single.controller.model.label}; '
-        'only an SB Pixel 16 plays a card itself. Choose "Card for SB Player".',
+        'only ${article.toLowerCase()} $name plays a card itself. '
+        'Choose "Card for SB Player".',
       );
     }
   } else {

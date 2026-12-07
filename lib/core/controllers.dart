@@ -16,6 +16,11 @@ enum AutoConfig {
   /// Genius: GET + PUT /api/config (xLights Experience.cpp).
   genius,
 
+  /// ESPixelStick V4: GET + PUT /conf/input_config.json and
+  /// /conf/output_config.json, POST /upload (its own web UI's own API, not
+  /// xLights' - V4 does not speak FPP's or xLights' network protocols).
+  espixelStick,
+
   /// No upload: use the setup sheet.
   none,
 }
@@ -148,6 +153,18 @@ const controllerModels = [
     32,
     2000,
     AutoConfig.genius,
+  ),
+  // ESPixelStick V4: board/output count varies hugely (1-8+ GPIO pixel
+  // outputs depending on the specific board), so it is set up like "Other" -
+  // custom port count and pixel limit.
+  ControllerModel(
+    'espixelstick_v4',
+    'ESPixelStick',
+    'V4 (custom ports)',
+    4,
+    680,
+    AutoConfig.espixelStick,
+    custom: true,
   ),
   // HinksPix: setup sheet only for now.
   ControllerModel(

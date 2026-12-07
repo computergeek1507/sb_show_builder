@@ -202,7 +202,8 @@ class _ControllerRow extends StatelessWidget {
     final how = switch (model.autoConfig) {
       AutoConfig.sbPixel16 ||
       AutoConfig.falconV4 ||
-      AutoConfig.genius => 'Set up by Upload to devices',
+      AutoConfig.genius ||
+      AutoConfig.espixelStick => 'Set up by Upload to devices',
       AutoConfig.none => 'Set up by hand from its setup sheet',
     };
     return Column(

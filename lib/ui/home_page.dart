@@ -218,7 +218,7 @@ class _HomePageState extends State<HomePage> {
       return {
         if (st.target == ExportTarget.pixel16)
           'config.json': text(buildConfigJson(plan, st.schedule))
-        else ...{
+        else if (st.target == ExportTarget.player) ...{
           'outputs.json': text(buildPlayerOutputsJson(plan)),
           'playlists/$name.json': text(buildPlayerPlaylistJson(name)),
           'schedule.json': text(buildPlayerScheduleJson(name, st.schedule)),
@@ -275,6 +275,40 @@ class _HomePageState extends State<HomePage> {
           '${st.schedule.enabled ? ' Set the player\'s time zone on its Config page ("Upload to devices" does it for you).' : ''}'
           '${_warningsText(plan)}';
     }
+    if (st.target == ExportTarget.falcon) {
+      return '$where\n\n'
+          '  sequences/${st.fileName}.fseq  (${st.frames} frames, ${plan.channels} channels, $mb MB)\n'
+          '  ${st.fileName}.sbshow  (this project, so you can reopen it later)\n\n'
+          '"Upload to devices…" sends the FSEQ to the Falcon over the network '
+          '(POST /upload.cgi), sets its pixel ports, and switches it to standalone '
+          'player mode, so it loops the sequence itself with no SB Player needed.\n\n'
+          'There is no bootable card layout here - this folder is only for keeping a '
+          'copy, or for uploading the FSEQ by hand on the controller\'s own web page.'
+          '${_warningsText(plan)}';
+    }
+    if (st.target == ExportTarget.genius) {
+      return '$where\n\n'
+          '  sequences/${st.fileName}.fseq  (${st.frames} frames, ${plan.channels} channels, $mb MB)\n'
+          '  ${st.fileName}.sbshow  (this project, so you can reopen it later)\n\n'
+          '"Upload to devices…" sends the FSEQ to the Genius over the network '
+          '(POST /upload), sets its ports, and switches it to standalone mode, so it '
+          'loops the sequence itself with no SB Player needed.\n\n'
+          'There is no bootable card layout here - this folder is only for keeping a '
+          'copy, or for uploading the FSEQ by hand on the controller\'s own web page.'
+          '${_warningsText(plan)}';
+    }
+    if (st.target == ExportTarget.espixelStick) {
+      return '$where\n\n'
+          '  sequences/${st.fileName}.fseq  (${st.frames} frames, ${plan.channels} channels, $mb MB)\n'
+          '  ${st.fileName}.sbshow  (this project, so you can reopen it later)\n\n'
+          '"Upload to devices…" sends the FSEQ to the ESPixelStick over the network '
+          '(POST /upload), sets its pixel outputs, and switches its input to "FPP '
+          'Remote" mode playing this file, so it loops it standalone - no SB Player '
+          'or real FPP needed.\n\n'
+          'There is no bootable card layout here - this folder is only for keeping a '
+          'copy, or for uploading the FSEQ by hand on the controller\'s own web page.'
+          '${_warningsText(plan)}';
+    }
     return '$where\n\n'
         '  config.json\n'
         '  sequences/${st.fileName}.fseq  (${st.frames} frames, ${plan.channels} channels, $mb MB)\n'
@@ -295,10 +329,12 @@ class _HomePageState extends State<HomePage> {
 
     final keep = '${state.show.settings.fileName}.fseq';
     var delete = <String>[];
-    // The SB Player plays only its playlist, so other sequences don't matter.
-    final others = state.show.settings.target == ExportTarget.player
-        ? const <String>[]
-        : await card.otherSequences(keep);
+    // The SB Player plays only its playlist, so other sequences don't matter;
+    // a Falcon/Genius isn't written to a local folder in a way that matches
+    // its own SD card layout, so there is nothing to check there either.
+    final others = state.show.settings.target == ExportTarget.pixel16
+        ? await card.otherSequences(keep)
+        : const <String>[];
     if (others.isNotEmpty && mounted) {
       final choice = await showDialog<String>(
         context: context,
@@ -369,7 +405,13 @@ class _HomePageState extends State<HomePage> {
     final zip = ZipEncoder().encodeBytes(archive);
     final path = await io.saveBytes(
       '${state.show.settings.fileName}_'
-      '${state.show.settings.target == ExportTarget.player ? 'sbplayer' : 'sdcard'}.zip',
+      '${switch (state.show.settings.target) {
+        ExportTarget.player => 'sbplayer',
+        ExportTarget.falcon => 'falcon',
+        ExportTarget.genius => 'genius',
+        ExportTarget.espixelStick => 'espixelstick',
+        ExportTarget.pixel16 => 'sdcard',
+      }}.zip',
       zip,
       _zipType,
     );
@@ -679,6 +721,18 @@ class _HomePageState extends State<HomePage> {
                         DropdownMenuItem(
                           value: ExportTarget.player,
                           child: Text('Card for SB Player'),
+                        ),
+                        DropdownMenuItem(
+                          value: ExportTarget.falcon,
+                          child: Text('Standalone Falcon V4/V5'),
+                        ),
+                        DropdownMenuItem(
+                          value: ExportTarget.genius,
+                          child: Text('Standalone Genius'),
+                        ),
+                        DropdownMenuItem(
+                          value: ExportTarget.espixelStick,
+                          child: Text('Standalone ESPixelStick V4'),
                         ),
                       ],
                       onChanged: (v) {

@@ -96,7 +96,8 @@ class HttpDevice {
   }
 
   /// Uploads [bytes] as one multipart file to [path] (with [query]), at most
-  /// [bytesPerSecond]. [onProgress] gets 0..1.
+  /// [bytesPerSecond]. [onProgress] gets 0..1. [fieldName] is the form field
+  /// the server expects the file under; [headers] are added to the request.
   Future<void> postFile(
     String path,
     Map<String, String> query,
@@ -104,15 +105,18 @@ class HttpDevice {
     Uint8List bytes, {
     int bytesPerSecond = sbUploadBytesPerSecond,
     void Function(double)? onProgress,
+    String fieldName = 'file',
+    Map<String, String> headers = const {},
   }) async {
     final boundary = '----sbshow${math.Random().nextInt(1 << 32)}';
     final head = utf8.encode(
       '--$boundary\r\n'
-      'Content-Disposition: form-data; name="file"; filename="$fileName"\r\n'
+      'Content-Disposition: form-data; name="$fieldName"; filename="$fileName"\r\n'
       'Content-Type: application/octet-stream\r\n\r\n',
     );
     final tail = utf8.encode('\r\n--$boundary--\r\n');
     final req = http.StreamedRequest('POST', url(path, query))
+      ..headers.addAll(headers)
       ..headers['Content-Type'] = 'multipart/form-data; boundary=$boundary'
       ..contentLength = head.length + bytes.length + tail.length;
     final sent = client.send(req);
@@ -310,20 +314,61 @@ class FalconV4Device extends HttpDevice {
     return out;
   }
 
+  /// V4_CONTROLLERMODE_FPPPLAYER: plays its own uploaded sequence(s) in a
+  /// loop, with no E1.31/DDP input needed.
+  static const _controllerModePlayer = 5;
+
+  /// Uploads [bytes] (a plain FSEQ v2, as [convertFseq] makes) as [fileName]
+  /// (POST /upload.cgi, following Falcon::UploadSequence), then waits for the
+  /// controller to finish importing it (Q/WD).
+  Future<void> uploadSequence(
+    Uint8List bytes,
+    String fileName, {
+    void Function(double)? onProgress,
+  }) async {
+    await postFile(
+      '/upload.cgi',
+      const {},
+      fileName,
+      bytes,
+      fieldName: 'avatar',
+      headers: const {'X-Requested-With': 'FPPConnect'},
+      onProgress: onProgress,
+    );
+    for (var i = 0; i < 300; i++) {
+      final r = await call('Q', 'WD');
+      final d = r['P'] is Map ? (r['P'] as Map)['D'] : null;
+      if (d is! int || d == 1) return;
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    throw UploadException('$ip: the controller is still importing the file.');
+  }
+
+  /// Sets up [cp]'s controller: its pixel ports, and either E1.31/DDP input
+  /// ([standalone] false, following V4_SetInputMode/V4_SendInputs) or
+  /// standalone player mode ([standalone] true, so it loops whatever
+  /// sequence(s) are on it - see [uploadSequence]).
   Future<void> configure(
     ControllerPlan cp,
     void Function(String) log, {
     Duration rebootWait = const Duration(seconds: 20),
+    bool standalone = false,
   }) async {
     final model = cp.controller.model;
     var st = await status();
     final board = model.falconBoardMode ?? _int(st['B']);
-    final mode = cp.ddp ? 2 : 0; // V4_CONTROLLERMODE_DDP / _E131_ARTNET
+    final mode = standalone
+        ? _controllerModePlayer
+        : (cp.ddp ? 2 : 0); // V4_CONTROLLERMODE_DDP / _E131_ARTNET
     final ps = cp.inputBase; // start channel - 1
     if (_int(st['B']) != board ||
         _int(st['O']) != mode ||
         _int(st['ps']) != ps) {
-      log('Setting ${cp.ddp ? 'DDP' : 'E1.31'} input, ${model.ports} ports…');
+      log(
+        standalone
+            ? 'Setting standalone player mode, ${model.ports} ports…'
+            : 'Setting ${cp.ddp ? 'DDP' : 'E1.31'} input, ${model.ports} ports…',
+      );
       final r = await call(
         'S',
         'BM',
@@ -337,7 +382,7 @@ class FalconV4Device extends HttpDevice {
         st = await status();
       }
     }
-    if (!cp.ddp) {
+    if (!standalone && !cp.ddp) {
       log('Setting universes ${cp.universeStart}-${cp.universeEnd}…');
       await call(
         'S',
@@ -403,17 +448,23 @@ int geniusBrightness(int b) {
 
 /// Applies [cp] to a Genius /api/config document ([localOutputs] ports).
 /// Long-range outputs (after the local ones) are left as they are.
+/// [standalone] (following xLights' Experience.cpp, which calls this mode
+/// "standalone") sets it to loop whatever it has been sent, with no E1.31/DDP
+/// input needed.
 Map<String, dynamic> geniusConfig(
   Map<String, dynamic> config,
   ControllerPlan cp,
   int localOutputs, {
   bool hasEfuses = false,
+  bool standalone = false,
 }) {
   final cfg = jsonDecode(jsonEncode(config)) as Map<String, dynamic>;
   final sys = (cfg['system'] as Map? ?? {}).cast<String, dynamic>();
   sys['friendly_name'] = cp.controller.name;
   sys['auto_chain_all_outputs'] = false;
-  if (cp.ddp) {
+  if (standalone) {
+    sys['operating_mode'] = 'standalone';
+  } else if (cp.ddp) {
     sys['operating_mode'] = 'ddp';
     sys['start_channel'] = cp.channelStart + 1;
   } else {
@@ -462,7 +513,30 @@ Map<String, dynamic> geniusConfig(
 class GeniusDevice extends HttpDevice {
   GeniusDevice(super.ip, {super.client});
 
-  Future<void> configure(ControllerPlan cp, void Function(String) log) async {
+  /// Uploads [bytes] (a plain FSEQ v2, as [convertFseq] makes) as [fileName]
+  /// (POST /upload, following Experience::UploadSequence).
+  Future<void> uploadSequence(
+    Uint8List bytes,
+    String fileName, {
+    void Function(double)? onProgress,
+  }) => postFile(
+    '/upload',
+    const {},
+    fileName,
+    bytes,
+    fieldName: 'avatar',
+    headers: const {'X-Requested-With': 'FPPConnect'},
+    onProgress: onProgress,
+  );
+
+  /// Sets up [cp]'s controller: its pixel ports, and either E1.31/DDP input
+  /// ([standalone] false) or standalone player mode ([standalone] true, so
+  /// it loops whatever sequence(s) it has - see [uploadSequence]).
+  Future<void> configure(
+    ControllerPlan cp,
+    void Function(String) log, {
+    bool standalone = false,
+  }) async {
     final state = await getJson('/api/state');
     final sys = state is Map && state['system'] is Map
         ? (state['system'] as Map).cast<String, dynamic>()
@@ -481,7 +555,11 @@ class GeniusDevice extends HttpDevice {
     if (config is! Map) {
       throw UploadException('$ip: could not read /api/config.');
     }
-    log('Sending ${cp.ddp ? 'DDP' : 'E1.31'} input and $local outputs…');
+    log(
+      standalone
+          ? 'Setting standalone player mode and $local outputs…'
+          : 'Sending ${cp.ddp ? 'DDP' : 'E1.31'} input and $local outputs…',
+    );
     await sendJson(
       'PUT',
       '/api/config',
@@ -490,7 +568,153 @@ class GeniusDevice extends HttpDevice {
         cp,
         local,
         hasEfuses: sys['has_efuses'] == true,
+        standalone: standalone,
       ),
+    );
+  }
+}
+
+// ── ESPixelStick V4 ──────────────────────────────────────────────────────────
+// Reverse engineered from the V4 web UI itself (fs/www/js/script.js), since
+// V4 speaks neither xLights' nor FPP's network protocols: GET/PUT
+// /conf/input_config.json and /conf/output_config.json, each holding
+// {"input_config"|"output_config": {"channels": [...one per physical input
+// or output...]}}. Each channel is itself {"type": <key>, "<key>": {"type":
+// "<name>", ...its fields}, ...one entry per mode the channel can run}; the
+// web UI reads the option list from these keys, so the available modes and
+// their numeric keys are not fixed and must come from the device's own
+// reply (confirmed against xLights' own ESPixelStick.cpp, which reads these
+// the same way: inputConfig["channels"]["0"], an object keyed by string
+// index, never a JSON array).
+
+/// [channels]' primary (index "0") entry.
+Map<String, dynamic> _firstChannel(Object? channels) {
+  if (channels is Map && channels['0'] is Map) {
+    return (channels['0'] as Map).cast<String, dynamic>();
+  }
+  throw UploadException('no channels in its config');
+}
+
+/// [channels]' entries in index order, skipping any non-numeric key (some
+/// firmware builds keep extra metadata, e.g. "scan", alongside the channel
+/// indices).
+List<Map<String, dynamic>> _channelEntries(Object? channels) {
+  if (channels is! Map) return const [];
+  final keys = channels.keys.map((k) => '$k').where((k) => int.tryParse(k) != null).toList()
+    ..sort((a, b) => int.parse(a).compareTo(int.parse(b)));
+  return [for (final k in keys) (channels[k] as Map).cast<String, dynamic>()];
+}
+
+/// The key, in one "channels" entry (`{"type":…, "0":{...}, "1":{...}, …}`),
+/// of the first mode whose own config has [field] - e.g. a local-FSEQ-player
+/// input (found by its "fseqfilename" field) or a pixel output (found by its
+/// "pixel_count" field). Mode names vary across ESPixelStick boards and
+/// firmware builds, so this goes by the shape of each mode's config instead
+/// of its name.
+String? _espModeWithField(Map<String, dynamic> channel, String field) {
+  for (final k in channel.keys) {
+    if (k == 'type') continue;
+    final v = channel[k];
+    if (v is Map && v.containsKey(field)) return k;
+  }
+  return null;
+}
+
+/// Switches an ESPixelStick V4 /conf/input_config.json document's primary
+/// input to whichever of its modes plays a local FSEQ (found by its
+/// "fseqfilename" field - typically called "FPP Remote"), and selects
+/// [fileName] there.
+Map<String, dynamic> espixelStickInputConfig(
+  Map<String, dynamic> config,
+  String fileName,
+) {
+  final cfg = jsonDecode(jsonEncode(config)) as Map<String, dynamic>;
+  final ic = (cfg['input_config'] as Map?)?.cast<String, dynamic>();
+  if (ic == null) {
+    throw UploadException('not an ESPixelStick (no input_config)');
+  }
+  final ch = _firstChannel(ic['channels']);
+  final key = _espModeWithField(ch, 'fseqfilename');
+  if (key == null) {
+    throw UploadException('does not offer a local FSEQ player input mode');
+  }
+  final mode = (ch[key] as Map).cast<String, dynamic>();
+  mode['fseqfilename'] = fileName;
+  mode['FPPoverride'] = true;
+  mode['SendFppSync'] = false;
+  ch['type'] = int.parse(key);
+  return cfg;
+}
+
+/// Applies [cp] to an ESPixelStick V4 /conf/output_config.json document: each
+/// output already set to a pixel-driver mode (found by its "pixel_count"
+/// field) gets that port's slot from [cp]; others (Serial, Relay, Disabled,
+/// …) are left as they are.
+Map<String, dynamic> espixelStickOutputConfig(
+  Map<String, dynamic> config,
+  ControllerPlan cp,
+) {
+  final cfg = jsonDecode(jsonEncode(config)) as Map<String, dynamic>;
+  final oc = (cfg['output_config'] as Map?)?.cast<String, dynamic>();
+  if (oc == null) {
+    throw UploadException('not an ESPixelStick (no output_config)');
+  }
+  final channels = _channelEntries(oc['channels']);
+  for (final (i, ch) in channels.indexed) {
+    if (i >= cp.slots.length) break;
+    final key = _espModeWithField(ch, 'pixel_count');
+    if (key == null) continue; // not a pixel output; leave it
+    final s = cp.slots[i];
+    final m = s.model;
+    final mode = (ch[key] as Map).cast<String, dynamic>();
+    mode['pixel_count'] = m == null ? 0 : s.pixelCount;
+    mode['group_size'] = 1;
+    mode['brightness'] = m == null ? 0 : s.brightness;
+    mode['prependnullcount'] = m == null ? 0 : s.nullPixels;
+    if (m != null) mode['color_order'] = colorOrders[s.colorOrder].toLowerCase();
+    ch['type'] = int.parse(key);
+  }
+  return cfg;
+}
+
+class EspixelStickDevice extends HttpDevice {
+  EspixelStickDevice(super.ip, {super.client});
+
+  /// Uploads [bytes] as [fileName] (POST /upload, field "file" - its web
+  /// UI's own file manager, a plain Dropzone upload).
+  Future<void> uploadSequence(
+    Uint8List bytes,
+    String fileName, {
+    void Function(double)? onProgress,
+  }) => postFile('/upload', const {}, fileName, bytes, onProgress: onProgress);
+
+  /// Sets up [cp]'s controller: its pixel outputs, and its primary input to
+  /// play [fseqFileName] standalone (see [espixelStickOutputConfig] and
+  /// [espixelStickInputConfig]).
+  Future<void> configure(
+    ControllerPlan cp,
+    String fseqFileName,
+    void Function(String) log,
+  ) async {
+    final outputConfig = await getJson('/conf/output_config.json');
+    if (outputConfig is! Map) {
+      throw UploadException('$ip: could not read /conf/output_config.json.');
+    }
+    log('Sending pixel outputs…');
+    await sendJson(
+      'PUT',
+      '/conf/output_config.json',
+      espixelStickOutputConfig(outputConfig.cast<String, dynamic>(), cp),
+    );
+    final inputConfig = await getJson('/conf/input_config.json');
+    if (inputConfig is! Map) {
+      throw UploadException('$ip: could not read /conf/input_config.json.');
+    }
+    log('Setting it to play $fseqFileName…');
+    await sendJson(
+      'PUT',
+      '/conf/input_config.json',
+      espixelStickInputConfig(inputConfig.cast<String, dynamic>(), fseqFileName),
     );
   }
 }
@@ -537,6 +761,11 @@ Future<bool> configureController(
     case AutoConfig.genius:
       await GeniusDevice(c.ip, client: client).configure(cp, log);
       return true;
+    case AutoConfig.espixelStick:
+      // Standalone only (its own "FPP Remote" input mode playing an uploaded
+      // FSEQ, not an E1.31/DDP receiver) - see EspixelStickDevice, used
+      // directly by the upload dialog's ESPixelStick branch.
+      return false;
     case AutoConfig.none:
       return false;
   }
