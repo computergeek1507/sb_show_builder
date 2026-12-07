@@ -75,5 +75,8 @@ void main() {
     test('Juggle draws its dots on Color 2', () {
       expect(used('juggle'), {1});
     });
+    test('Text uses its text and background colors, no palette', () {
+      expect(used('text'), {0, 1});
+    });
   });
 }

@@ -10,6 +10,8 @@ library;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:image/image.dart' as img;
+
 import 'media.dart';
 import 'states.dart';
 
@@ -30,6 +32,12 @@ class EffectSettings {
     this.stateName = '',
     this.stateColors = true,
     this.stateBase = '',
+    this.text = '',
+    this.textMode = 'left',
+    this.textVertical = false,
+    this.textX = 128,
+    this.textY = 128,
+    this.textFont = 'smooth',
   }) : colors = colors ?? [0xFF0000, 0x000000, 0x0000FF];
 
   String effect;
@@ -55,6 +63,22 @@ class EffectSettings {
   /// "Static" full picture an animation's states draw over; '' for none.
   String stateBase;
 
+  /// The Text effect's message, and how it moves; see [textModes].
+  String text;
+  String textMode;
+
+  /// Stacks the Text effect's message one upright letter per row, so it
+  /// reads top to bottom up a narrow or tall prop instead of across a wide
+  /// one. The letters themselves are not rotated.
+  bool textVertical;
+
+  /// Shifts the Text effect off center: 0-255, 128 = centered. [textX] moves
+  /// it left/right; [textY] moves it up/down.
+  int textX, textY;
+
+  /// Which glyph set the Text effect draws with; see [textFonts].
+  String textFont;
+
   Map<String, dynamic> toJson() => {
     'effect': effect,
     'speed': speed,
@@ -69,6 +93,12 @@ class EffectSettings {
     if (stateName.isNotEmpty) 'stateName': stateName,
     if (!stateColors) 'stateColors': false,
     if (stateBase.isNotEmpty) 'stateBase': stateBase,
+    if (text.isNotEmpty) 'text': text,
+    'textMode': textMode,
+    if (textVertical) 'textVertical': true,
+    if (textX != 128) 'textX': textX,
+    if (textY != 128) 'textY': textY,
+    if (textFont != 'smooth') 'textFont': textFont,
   };
 
   factory EffectSettings.fromJson(Map<String, dynamic> j) => EffectSettings(
@@ -97,10 +127,37 @@ class EffectSettings {
     stateName: j['stateName'] as String? ?? '',
     stateColors: j['stateColors'] != false,
     stateBase: j['stateBase'] as String? ?? '',
+    text: j['text'] as String? ?? '',
+    textMode: textModes.containsKey(j['textMode'])
+        ? j['textMode'] as String
+        : 'left',
+    textVertical: j['textVertical'] == true,
+    textX: (j['textX'] as num? ?? 128).toInt().clamp(0, 255),
+    textY: (j['textY'] as num? ?? 128).toInt().clamp(0, 255),
+    textFont: textFonts.containsKey(j['textFont'])
+        ? j['textFont'] as String
+        : 'smooth',
   );
 
   EffectSettings copy() => EffectSettings.fromJson(toJson());
 }
+
+/// How the Text effect's message moves across the model.
+const textModes = {
+  'static': 'Static',
+  'left': 'Scroll left',
+  'right': 'Scroll right',
+  'up': 'Scroll up',
+  'down': 'Scroll down',
+};
+
+/// Glyph sets the Text effect can draw with.
+const textFonts = {
+  'smooth': 'Smooth',
+  'pixel': 'Pixel (Tom Thumb)',
+  'picopixel': 'Pixel, narrow (Picopixel)',
+  'block5x7': 'Pixel, bold (5x7, caps)',
+};
 
 const mappings = {
   'order': 'Wiring order',
@@ -129,6 +186,10 @@ class EffectInput {
     this.sx,
     this.sy,
     this.aspect,
+    this.col,
+    this.cols,
+    this.row,
+    this.rows,
   );
 
   final int n; // node count
@@ -138,6 +199,28 @@ class EffectInput {
   final Float64List x, y; // normalised node position (y down)
   final Float64List sx, sy; // node position on the whole stage, 0..1
   final double aspect; // model width / height as placed
+
+  /// Node position as a whole-pixel grid cell, for effects (Text) that need
+  /// the model's own resolution rather than a continuous 0..1 position: the
+  /// rank of each node's (rounded) x among the distinct x's seen, and
+  /// likewise for y. For a Matrix model this is exactly its column/row; for
+  /// other shapes it is only an approximation.
+  final Int32List col, row;
+  final int cols, rows;
+
+  /// Rank of each (rounded) value in [v] among the distinct values seen, and
+  /// how many distinct values there are.
+  static (Int32List, int) _rankOf(Float64List v) {
+    final n = v.length;
+    final keys = [for (var i = 0; i < n; i++) (v[i] * 1000).round()];
+    final distinct = keys.toSet().toList()..sort();
+    final rank = {for (var i = 0; i < distinct.length; i++) distinct[i]: i};
+    final r = Int32List(n);
+    for (var i = 0; i < n; i++) {
+      r[i] = rank[keys[i]]!;
+    }
+    return (r, math.max(1, distinct.length));
+  }
 
   /// [xy] is x0,y0,x1,y1,... normalised to 0..1 with y pointing down.
   /// [stage] is the model's box on the stage as fractions of the stage.
@@ -167,13 +250,9 @@ class EffectInput {
       if (reverse) p[i] = 1 - p[i];
     }
     // Discrete index: rank of each distinct (rounded) position.
-    final keys = [for (var i = 0; i < n; i++) (p[i] * 1000).round()];
-    final distinct = keys.toSet().toList()..sort();
-    final rank = {for (var i = 0; i < distinct.length; i++) distinct[i]: i};
-    final k = Int32List(n);
-    for (var i = 0; i < n; i++) {
-      k[i] = rank[keys[i]]!;
-    }
+    final (k, len) = _rankOf(p);
+    final (col, cols) = _rankOf(x);
+    final (row, rows) = _rankOf(y);
     final (sl, st, sw, sh) = stage;
     final sx = Float64List(n), sy = Float64List(n);
     for (var i = 0; i < n; i++) {
@@ -184,12 +263,16 @@ class EffectInput {
       n,
       p,
       k,
-      math.max(1, distinct.length),
+      len,
       x,
       y,
       sx,
       sy,
       aspect,
+      col,
+      cols,
+      row,
+      rows,
     );
   }
 }
@@ -823,6 +906,15 @@ final List<EffectInfo> effects = [
   ),
 
   EffectInfo(
+    'text',
+    'Text',
+    _Text.new,
+    intensityLabel: 'Size',
+    colorSlots: const [0, 1],
+    usesPalette: false,
+  ),
+
+  EffectInfo(
     'media',
     'Image / GIF / Video',
     () => _Fn(_renderMedia),
@@ -1026,6 +1118,921 @@ class _Meteor extends Effect {
       final k = c.g.k[i];
       final col = c.s.palette == 'default' ? c.c1 : c.pal.at(k / len);
       c.set(i, mix(c.c2, col, _trail[k]));
+    }
+  }
+}
+
+// Tom Thumb bitmap font, in the Adafruit GFX GFXfont layout (packed
+// MSB-first bits, one fresh byte per glyph; see _drawTomThumb below).
+// A tiny (3-4px wide) pixel font, for props too small for the smooth font
+// to read cleanly.
+//
+// Original 3x5 font: Copyright 1999 Brian J. Swetland, Copyright 1999
+// Vassilii Khachaturov, portions (of vt100.c/vt100.h) copyright Dan Marks.
+// Modifications for readability by Robey Pointer (both released under a
+// 3-clause BSD license). Converted to this bitmap layout by William
+// Skellenger and Andreas Merkle. From the Adafruit-GFX-Library (BSD
+// 3-Clause), src/Fonts/TomThumb.h:
+// https://github.com/adafruit/Adafruit-GFX-Library
+const _tomThumbFirst = 0x20;
+final Uint8List _tomThumbBitmap = Uint8List.fromList(const [
+  0x00,
+  0xE8,
+  0xB4,
+  0xBE,
+  0xFA,
+  0x79,
+  0xE4,
+  0x85,
+  0x42,
+  0xDB,
+  0xD6,
+  0xC0,
+  0x6A,
+  0x40,
+  0x95,
+  0x80,
+  0xAA,
+  0x80,
+  0x5D,
+  0x00,
+  0x60,
+  0xE0,
+  0x80,
+  0x25,
+  0x48,
+  0x76,
+  0xDC,
+  0x75,
+  0x40,
+  0xC5,
+  0x4E,
+  0xC5,
+  0x1C,
+  0xB7,
+  0x92,
+  0xF3,
+  0x1C,
+  0x73,
+  0xDE,
+  0xE5,
+  0x48,
+  0xF7,
+  0xDE,
+  0xF7,
+  0x9C,
+  0xA0,
+  0x46,
+  0x2A,
+  0x22,
+  0xE3,
+  0x80,
+  0x88,
+  0xA8,
+  0xE5,
+  0x04,
+  0x57,
+  0xC6,
+  0x57,
+  0xDA,
+  0xD7,
+  0x5C,
+  0x72,
+  0x46,
+  0xD6,
+  0xDC,
+  0xF3,
+  0xCE,
+  0xF3,
+  0xC8,
+  0x73,
+  0xD6,
+  0xB7,
+  0xDA,
+  0xE9,
+  0x2E,
+  0x24,
+  0xD4,
+  0xB7,
+  0x5A,
+  0x92,
+  0x4E,
+  0xBF,
+  0xDA,
+  0xBF,
+  0xFA,
+  0x56,
+  0xD4,
+  0xD7,
+  0x48,
+  0x56,
+  0xF6,
+  0xD7,
+  0xEA,
+  0x71,
+  0x1C,
+  0xE9,
+  0x24,
+  0xB6,
+  0xD6,
+  0xB6,
+  0xA4,
+  0xB7,
+  0xFA,
+  0xB5,
+  0x5A,
+  0xB5,
+  0x24,
+  0xE5,
+  0x4E,
+  0xF2,
+  0x4E,
+  0x88,
+  0x80,
+  0xE4,
+  0x9E,
+  0x54,
+  0xE0,
+  0x90,
+  0xCE,
+  0xF0,
+  0x9A,
+  0xDC,
+  0x72,
+  0x30,
+  0x2E,
+  0xD6,
+  0x77,
+  0x30,
+  0x2B,
+  0xA4,
+  0x77,
+  0x94,
+  0x9A,
+  0xDA,
+  0xB8,
+  0x20,
+  0x9A,
+  0x80,
+  0x97,
+  0x6A,
+  0xC9,
+  0x2E,
+  0xFF,
+  0xD0,
+  0xD6,
+  0xD0,
+  0x56,
+  0xA0,
+  0xD6,
+  0xE8,
+  0x76,
+  0xB2,
+  0x72,
+  0x40,
+  0x79,
+  0xE0,
+  0x5D,
+  0x26,
+  0xB6,
+  0xB0,
+  0xB7,
+  0xA0,
+  0xBF,
+  0xF0,
+  0xA9,
+  0x50,
+  0xB5,
+  0x94,
+  0xEF,
+  0x70,
+  0x6A,
+  0x26,
+  0xD8,
+  0xC8,
+  0xAC,
+  0x78,
+]);
+
+// (bitmapOffset, width, height, xAdvance, xOffset, yOffset), index =
+// character code - _tomThumbFirst. Covers 0x20 space through 0x7E "~".
+const _tomThumbGlyphs = <List<int>>[
+  [0, 1, 1, 2, 0, -5],
+  [1, 1, 5, 2, 0, -5],
+  [2, 3, 2, 4, 0, -5],
+  [3, 3, 5, 4, 0, -5],
+  [5, 3, 5, 4, 0, -5],
+  [7, 3, 5, 4, 0, -5],
+  [9, 3, 5, 4, 0, -5],
+  [11, 1, 2, 2, 0, -5],
+  [12, 2, 5, 3, 0, -5],
+  [14, 2, 5, 3, 0, -5],
+  [16, 3, 3, 4, 0, -5],
+  [18, 3, 3, 4, 0, -4],
+  [20, 2, 2, 3, 0, -2],
+  [21, 3, 1, 4, 0, -3],
+  [22, 1, 1, 2, 0, -1],
+  [23, 3, 5, 4, 0, -5],
+  [25, 3, 5, 4, 0, -5],
+  [27, 2, 5, 3, 0, -5],
+  [29, 3, 5, 4, 0, -5],
+  [31, 3, 5, 4, 0, -5],
+  [33, 3, 5, 4, 0, -5],
+  [35, 3, 5, 4, 0, -5],
+  [37, 3, 5, 4, 0, -5],
+  [39, 3, 5, 4, 0, -5],
+  [41, 3, 5, 4, 0, -5],
+  [43, 3, 5, 4, 0, -5],
+  [45, 1, 3, 2, 0, -4],
+  [46, 2, 4, 3, 0, -4],
+  [47, 3, 5, 4, 0, -5],
+  [49, 3, 3, 4, 0, -4],
+  [51, 3, 5, 4, 0, -5],
+  [53, 3, 5, 4, 0, -5],
+  [55, 3, 5, 4, 0, -5],
+  [57, 3, 5, 4, 0, -5],
+  [59, 3, 5, 4, 0, -5],
+  [61, 3, 5, 4, 0, -5],
+  [63, 3, 5, 4, 0, -5],
+  [65, 3, 5, 4, 0, -5],
+  [67, 3, 5, 4, 0, -5],
+  [69, 3, 5, 4, 0, -5],
+  [71, 3, 5, 4, 0, -5],
+  [73, 3, 5, 4, 0, -5],
+  [75, 3, 5, 4, 0, -5],
+  [77, 3, 5, 4, 0, -5],
+  [79, 3, 5, 4, 0, -5],
+  [81, 3, 5, 4, 0, -5],
+  [83, 3, 5, 4, 0, -5],
+  [85, 3, 5, 4, 0, -5],
+  [87, 3, 5, 4, 0, -5],
+  [89, 3, 5, 4, 0, -5],
+  [91, 3, 5, 4, 0, -5],
+  [93, 3, 5, 4, 0, -5],
+  [95, 3, 5, 4, 0, -5],
+  [97, 3, 5, 4, 0, -5],
+  [99, 3, 5, 4, 0, -5],
+  [101, 3, 5, 4, 0, -5],
+  [103, 3, 5, 4, 0, -5],
+  [105, 3, 5, 4, 0, -5],
+  [107, 3, 5, 4, 0, -5],
+  [109, 3, 5, 4, 0, -5],
+  [111, 3, 3, 4, 0, -4],
+  [113, 3, 5, 4, 0, -5],
+  [115, 3, 2, 4, 0, -5],
+  [116, 3, 1, 4, 0, -1],
+  [117, 2, 2, 3, 0, -5],
+  [118, 3, 4, 4, 0, -4],
+  [120, 3, 5, 4, 0, -5],
+  [122, 3, 4, 4, 0, -4],
+  [124, 3, 5, 4, 0, -5],
+  [126, 3, 4, 4, 0, -4],
+  [128, 3, 5, 4, 0, -5],
+  [130, 3, 5, 4, 0, -4],
+  [132, 3, 5, 4, 0, -5],
+  [134, 1, 5, 2, 0, -5],
+  [135, 3, 6, 4, 0, -5],
+  [138, 3, 5, 4, 0, -5],
+  [140, 3, 5, 4, 0, -5],
+  [142, 3, 4, 4, 0, -4],
+  [144, 3, 4, 4, 0, -4],
+  [146, 3, 4, 4, 0, -4],
+  [148, 3, 5, 4, 0, -4],
+  [150, 3, 5, 4, 0, -4],
+  [152, 3, 4, 4, 0, -4],
+  [154, 3, 4, 4, 0, -4],
+  [156, 3, 5, 4, 0, -5],
+  [158, 3, 4, 4, 0, -4],
+  [160, 3, 4, 4, 0, -4],
+  [162, 3, 4, 4, 0, -4],
+  [164, 3, 4, 4, 0, -4],
+  [166, 3, 5, 4, 0, -4],
+  [168, 3, 4, 4, 0, -4],
+  [170, 3, 5, 4, 0, -5],
+  [172, 1, 5, 2, 0, -5],
+  [173, 3, 5, 4, 0, -5],
+  [175, 3, 2, 4, 0, -5],
+];
+
+// Picopixel: another tiny Adafruit GFX font, narrower than Tom Thumb (most
+// letters 3px wide, same ~6px height) so a message in it packs into less
+// width. By Sebastian Weber; carries no license comment of its own in the
+// Adafruit-GFX-Library repo, so it is covered by that repo's own license
+// (BSD, Copyright (c) 2012 Adafruit Industries). From
+// src/Fonts/Picopixel.h: https://github.com/adafruit/Adafruit-GFX-Library
+const _picopixelFirst = 0x20;
+final Uint8List _picopixelBitmap = Uint8List.fromList(const [
+  0xE8,
+  0xB4,
+  0x57,
+  0xD5,
+  0xF5,
+  0x00,
+  0x4E,
+  0x3E,
+  0x80,
+  0xA5,
+  0x4A,
+  0x4A,
+  0x5A,
+  0x50,
+  0xC0,
+  0x6A,
+  0x40,
+  0x95,
+  0x80,
+  0xAA,
+  0x80,
+  0x5D,
+  0x00,
+  0x60,
+  0xE0,
+  0x80,
+  0x25,
+  0x48,
+  0x56,
+  0xD4,
+  0x75,
+  0x40,
+  0xC5,
+  0x4E,
+  0xC5,
+  0x1C,
+  0x97,
+  0x92,
+  0xF3,
+  0x1C,
+  0x53,
+  0x54,
+  0xE5,
+  0x48,
+  0x55,
+  0x54,
+  0x55,
+  0x94,
+  0xA0,
+  0x46,
+  0x64,
+  0xE3,
+  0x80,
+  0x98,
+  0xC5,
+  0x04,
+  0x56,
+  0xC6,
+  0x57,
+  0xDA,
+  0xD7,
+  0x5C,
+  0x72,
+  0x46,
+  0xD6,
+  0xDC,
+  0xF3,
+  0xCE,
+  0xF3,
+  0x48,
+  0x72,
+  0xD4,
+  0xB7,
+  0xDA,
+  0xF8,
+  0x24,
+  0xD4,
+  0xBB,
+  0x5A,
+  0x92,
+  0x4E,
+  0x8E,
+  0xEB,
+  0x58,
+  0x80,
+  0x9D,
+  0xB9,
+  0x90,
+  0x56,
+  0xD4,
+  0xD7,
+  0x48,
+  0x56,
+  0xD4,
+  0x40,
+  0xD7,
+  0x5A,
+  0x71,
+  0x1C,
+  0xE9,
+  0x24,
+  0xB6,
+  0xD4,
+  0xB6,
+  0xA4,
+  0x8C,
+  0x6B,
+  0x55,
+  0x00,
+  0xB5,
+  0x5A,
+  0xB5,
+  0x24,
+  0xE5,
+  0x4E,
+  0xEA,
+  0xC0,
+  0x91,
+  0x12,
+  0xD5,
+  0xC0,
+  0x54,
+  0xF0,
+  0x90,
+  0xC7,
+  0xF0,
+  0x93,
+  0x5E,
+  0x71,
+  0x80,
+  0x25,
+  0xDE,
+  0x5E,
+  0x30,
+  0x6E,
+  0x80,
+  0x77,
+  0x9C,
+  0x93,
+  0x5A,
+  0xB8,
+  0x45,
+  0x60,
+  0x92,
+  0xEA,
+  0xAA,
+  0x40,
+  0xD5,
+  0x6A,
+  0xD6,
+  0x80,
+  0x55,
+  0x00,
+  0xD7,
+  0x40,
+  0x75,
+  0x90,
+  0xE8,
+  0x71,
+  0xE0,
+  0xBA,
+  0x40,
+  0xB5,
+  0x80,
+  0xB5,
+  0x00,
+  0x8D,
+  0x54,
+  0xAA,
+  0x80,
+  0xAC,
+  0xE0,
+  0xE5,
+  0x70,
+  0x6A,
+  0x26,
+  0xFC,
+  0xC8,
+  0xAC,
+  0x5A,
+]);
+
+const _picopixelGlyphs = <List<int>>[
+  [0, 0, 0, 2, 0, 1],
+  [0, 1, 5, 2, 0, -4],
+  [1, 3, 2, 4, 0, -4],
+  [2, 5, 5, 6, 0, -4],
+  [6, 3, 6, 4, 0, -4],
+  [9, 3, 5, 4, 0, -4],
+  [11, 4, 5, 5, 0, -4],
+  [14, 1, 2, 2, 0, -4],
+  [15, 2, 5, 3, 0, -4],
+  [17, 2, 5, 3, 0, -4],
+  [19, 3, 3, 4, 0, -3],
+  [21, 3, 3, 4, 0, -3],
+  [23, 2, 2, 3, 0, 0],
+  [24, 3, 1, 4, 0, -2],
+  [25, 1, 1, 2, 0, 0],
+  [26, 3, 5, 4, 0, -4],
+  [28, 3, 5, 4, 0, -4],
+  [30, 2, 5, 3, 0, -4],
+  [32, 3, 5, 4, 0, -4],
+  [34, 3, 5, 4, 0, -4],
+  [36, 3, 5, 4, 0, -4],
+  [38, 3, 5, 4, 0, -4],
+  [40, 3, 5, 4, 0, -4],
+  [42, 3, 5, 4, 0, -4],
+  [44, 3, 5, 4, 0, -4],
+  [46, 3, 5, 4, 0, -4],
+  [48, 1, 3, 2, 0, -3],
+  [49, 2, 4, 3, 0, -3],
+  [50, 2, 3, 3, 0, -3],
+  [51, 3, 3, 4, 0, -3],
+  [53, 2, 3, 3, 0, -3],
+  [54, 3, 5, 4, 0, -4],
+  [56, 3, 5, 4, 0, -4],
+  [58, 3, 5, 4, 0, -4],
+  [60, 3, 5, 4, 0, -4],
+  [62, 3, 5, 4, 0, -4],
+  [64, 3, 5, 4, 0, -4],
+  [66, 3, 5, 4, 0, -4],
+  [68, 3, 5, 4, 0, -4],
+  [70, 3, 5, 4, 0, -4],
+  [72, 3, 5, 4, 0, -4],
+  [74, 1, 5, 2, 0, -4],
+  [75, 3, 5, 4, 0, -4],
+  [77, 3, 5, 4, 0, -4],
+  [79, 3, 5, 4, 0, -4],
+  [81, 5, 5, 6, 0, -4],
+  [85, 4, 5, 5, 0, -4],
+  [88, 3, 5, 4, 0, -4],
+  [90, 3, 5, 4, 0, -4],
+  [92, 3, 6, 4, 0, -4],
+  [95, 3, 5, 4, 0, -4],
+  [97, 3, 5, 4, 0, -4],
+  [99, 3, 5, 4, 0, -4],
+  [101, 3, 5, 4, 0, -4],
+  [103, 3, 5, 4, 0, -4],
+  [105, 5, 5, 6, 0, -4],
+  [109, 3, 5, 4, 0, -4],
+  [111, 3, 5, 4, 0, -4],
+  [113, 3, 5, 4, 0, -4],
+  [115, 2, 5, 3, 0, -4],
+  [117, 3, 5, 4, 0, -4],
+  [119, 2, 5, 3, 0, -4],
+  [121, 3, 2, 4, 0, -4],
+  [122, 4, 1, 4, 0, 1],
+  [123, 2, 2, 3, 0, -4],
+  [124, 3, 4, 4, 0, -3],
+  [126, 3, 5, 4, 0, -4],
+  [128, 3, 3, 4, 0, -2],
+  [130, 3, 5, 4, 0, -4],
+  [132, 3, 4, 4, 0, -3],
+  [134, 2, 5, 3, 0, -4],
+  [136, 3, 5, 4, 0, -3],
+  [138, 3, 5, 4, 0, -4],
+  [140, 1, 5, 2, 0, -4],
+  [141, 2, 6, 3, 0, -4],
+  [143, 3, 5, 4, 0, -4],
+  [145, 2, 5, 3, 0, -4],
+  [147, 5, 3, 6, 0, -2],
+  [149, 3, 3, 4, 0, -2],
+  [151, 3, 3, 4, 0, -2],
+  [153, 3, 4, 4, 0, -2],
+  [155, 3, 4, 4, 0, -2],
+  [157, 2, 3, 3, 0, -2],
+  [158, 3, 4, 4, 0, -3],
+  [160, 2, 5, 3, 0, -4],
+  [162, 3, 3, 4, 0, -2],
+  [164, 3, 3, 4, 0, -2],
+  [166, 5, 3, 6, 0, -2],
+  [168, 3, 3, 4, 0, -2],
+  [170, 3, 4, 4, 0, -2],
+  [172, 3, 4, 4, 0, -3],
+  [174, 3, 5, 4, 0, -4],
+  [176, 1, 6, 2, 0, -4],
+  [177, 3, 5, 4, 0, -4],
+  [179, 4, 2, 5, 0, -3],
+];
+
+/// Renders [text] with a tiny Adafruit-GFX-style bitmap font into a fresh
+/// greyscale canvas (white glyphs on black), mirroring Adafruit GFX's own
+/// custom-font draw loop: bits packed MSB-first, a fresh byte boundary at
+/// each glyph. Characters outside [glyphs] (anything but 0x20-0x7E) are
+/// skipped.
+img.Image _drawGfxFont(
+  String text,
+  Uint8List bitmap,
+  List<List<int>> glyphs,
+  int first,
+) {
+  final lines = text.split(RegExp(r'[\n\r]'));
+  final lineGlyphs = <List<List<int>>>[];
+  var top = 0, bottom = 0, maxW = 0;
+  for (final line in lines) {
+    final lineOf = <List<int>>[];
+    var w = 0;
+    for (final cu in line.codeUnits) {
+      final i = cu - first;
+      if (i < 0 || i >= glyphs.length) continue;
+      final g = glyphs[i];
+      lineOf.add(g);
+      w += g[3];
+      if (g[5] < top) top = g[5];
+      if (g[5] + g[2] > bottom) bottom = g[5] + g[2];
+    }
+    lineGlyphs.add(lineOf);
+    if (w > maxW) maxW = w;
+  }
+  final lineHeight = math.max(1, bottom - top);
+  final canvas = img.Image(
+    width: math.max(1, maxW),
+    height: lineHeight * lines.length,
+  );
+  img.fill(canvas, color: img.ColorRgb8(0, 0, 0));
+  for (var li = 0; li < lineGlyphs.length; li++) {
+    var x = 0;
+    final baseY = li * lineHeight - top;
+    for (final g in lineGlyphs[li]) {
+      final offset = g[0], gw = g[1], gh = g[2];
+      final xOffset = g[4], yOffset = g[5];
+      var byteIdx = offset, bit = 8, cur = 0;
+      for (var yy = 0; yy < gh; yy++) {
+        for (var xx = 0; xx < gw; xx++) {
+          if (bit == 8) {
+            cur = bitmap[byteIdx++];
+            bit = 0;
+          }
+          if ((cur & 0x80) != 0) {
+            canvas.setPixelRgb(
+              x + xOffset + xx,
+              baseY + yOffset + yy,
+              255,
+              255,
+              255,
+            );
+          }
+          cur = (cur << 1) & 0xFF;
+          bit++;
+        }
+      }
+      x += g[3];
+    }
+  }
+  return canvas;
+}
+
+// An original 5x7 "block" pixel font (own work, not copied from anywhere),
+// in the chunky, bold style of xLights' bigger fonts (its "7-7x9 Bold" and
+// "8-8x8 Thin" sizes). Caps, digits and a handful of punctuation only -
+// lowercase input is drawn as capitals. Unsupported characters draw as a
+// blank cell rather than disappearing, so spacing is kept.
+const _block5x7Width = 5, _block5x7Height = 7, _block5x7Gap = 1;
+const _block5x7 = <String, List<String>>{
+  'A': ['.###.', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
+  'B': ['####.', '#...#', '#...#', '####.', '#...#', '#...#', '####.'],
+  'C': ['.####', '#....', '#....', '#....', '#....', '#....', '.####'],
+  'D': ['####.', '#...#', '#...#', '#...#', '#...#', '#...#', '####.'],
+  'E': ['#####', '#....', '#....', '####.', '#....', '#....', '#####'],
+  'F': ['#####', '#....', '#....', '####.', '#....', '#....', '#....'],
+  'G': ['.####', '#....', '#....', '#.###', '#...#', '#...#', '.####'],
+  'H': ['#...#', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
+  'I': ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '#####'],
+  'J': ['..###', '...#.', '...#.', '...#.', '...#.', '#..#.', '.##..'],
+  'K': ['#...#', '#..#.', '#.#..', '##...', '#.#..', '#..#.', '#...#'],
+  'L': ['#....', '#....', '#....', '#....', '#....', '#....', '#####'],
+  'M': ['#...#', '##.##', '#.#.#', '#...#', '#...#', '#...#', '#...#'],
+  'N': ['#...#', '##..#', '#.#.#', '#..##', '#...#', '#...#', '#...#'],
+  'O': ['.###.', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  'P': ['####.', '#...#', '#...#', '####.', '#....', '#....', '#....'],
+  'Q': ['.###.', '#...#', '#...#', '#...#', '#.#.#', '#..#.', '.##.#'],
+  'R': ['####.', '#...#', '#...#', '####.', '#.#..', '#..#.', '#...#'],
+  'S': ['.####', '#....', '#....', '.###.', '....#', '....#', '####.'],
+  'T': ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '..#..'],
+  'U': ['#...#', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  'V': ['#...#', '#...#', '#...#', '#...#', '#...#', '.#.#.', '..#..'],
+  'W': ['#...#', '#...#', '#...#', '#.#.#', '#.#.#', '##.##', '#...#'],
+  'X': ['#...#', '#...#', '.#.#.', '..#..', '.#.#.', '#...#', '#...#'],
+  'Y': ['#...#', '#...#', '.#.#.', '..#..', '..#..', '..#..', '..#..'],
+  'Z': ['#####', '....#', '...#.', '..#..', '.#...', '#....', '#####'],
+  '0': ['.###.', '#...#', '#..##', '#.#.#', '##..#', '#...#', '.###.'],
+  '1': ['..#..', '.##..', '..#..', '..#..', '..#..', '..#..', '.###.'],
+  '2': ['.###.', '#...#', '....#', '...#.', '..#..', '.#...', '#####'],
+  '3': ['#####', '...#.', '..#..', '...#.', '....#', '#...#', '.###.'],
+  '4': ['#...#', '#...#', '#...#', '#####', '....#', '....#', '....#'],
+  '5': ['#####', '#....', '#....', '####.', '....#', '....#', '####.'],
+  '6': ['.###.', '#....', '#....', '####.', '#...#', '#...#', '.###.'],
+  '7': ['#####', '....#', '...#.', '..#..', '.#...', '.#...', '.#...'],
+  '8': ['.###.', '#...#', '#...#', '.###.', '#...#', '#...#', '.###.'],
+  '9': ['.###.', '#...#', '#...#', '.####', '....#', '....#', '.###.'],
+  ' ': ['.....', '.....', '.....', '.....', '.....', '.....', '.....'],
+  '.': ['.....', '.....', '.....', '.....', '.....', '.....', '..#..'],
+  ',': ['.....', '.....', '.....', '.....', '.....', '..#..', '.#...'],
+  '!': ['..#..', '..#..', '..#..', '..#..', '..#..', '.....', '..#..'],
+  '?': ['.###.', '#...#', '....#', '...#.', '..#..', '.....', '..#..'],
+  ':': ['.....', '..#..', '.....', '.....', '..#..', '.....', '.....'],
+  '-': ['.....', '.....', '.....', '#####', '.....', '.....', '.....'],
+  "'": ['..#..', '..#..', '.....', '.....', '.....', '.....', '.....'],
+};
+
+/// Renders [text] with the 5x7 block font into a fresh greyscale canvas
+/// (white glyphs on black). Lowercase is folded to upper case; a character
+/// with no glyph draws as a blank cell, so spacing is preserved.
+img.Image _drawBlockFont(String text) {
+  final lines = text.toUpperCase().split(RegExp(r'[\n\r]'));
+  const w = _block5x7Width, h = _block5x7Height, gap = _block5x7Gap;
+  var maxW = 0;
+  for (final line in lines) {
+    final lw = line.isEmpty ? 0 : line.length * (w + gap) - gap;
+    if (lw > maxW) maxW = lw;
+  }
+  final lineHeight = h + gap;
+  final canvas = img.Image(
+    width: math.max(1, maxW),
+    height: math.max(1, lineHeight * lines.length - gap),
+  );
+  img.fill(canvas, color: img.ColorRgb8(0, 0, 0));
+  for (var li = 0; li < lines.length; li++) {
+    var x = 0;
+    final baseY = li * lineHeight;
+    for (final ch in lines[li].split('')) {
+      final rows = _block5x7[ch];
+      if (rows != null) {
+        for (var yy = 0; yy < h; yy++) {
+          final row = rows[yy];
+          for (var xx = 0; xx < w; xx++) {
+            if (row[xx] == '#') {
+              canvas.setPixelRgb(x + xx, baseY + yy, 255, 255, 255);
+            }
+          }
+        }
+      }
+      x += w + gap;
+    }
+  }
+  return canvas;
+}
+
+/// User-entered text (one line or several, stacked top to bottom; or one
+/// upright letter per line when [EffectSettings.textVertical]), rasterised
+/// once with a bitmap font (see [EffectSettings.textFont]/[textFonts]) and
+/// then sampled by brightness, static or scrolling across the model's own
+/// pixel grid (see [EffectInput.col]/[EffectInput.row]).
+class _Text extends Effect {
+  String _key = '';
+  Uint8List _bright = Uint8List(1);
+  int _bw = 1, _bh = 1;
+
+  void _rebuild(String text, int target, bool vertical, String fontKey) {
+    if (text.isEmpty) {
+      _bw = 1;
+      _bh = 1;
+      _bright = Uint8List(1);
+      return;
+    }
+    // Vertical: one upright character per line, stacked top to bottom
+    // (existing line breaks are dropped - there is only one column).
+    final msg = vertical
+        ? text.replaceAll(RegExp(r'[\n\r]'), '').split('').join('\n')
+        : text;
+    img.Image canvas;
+    img.Interpolation interp;
+    switch (fontKey) {
+      case 'pixel':
+        canvas = _drawGfxFont(
+          msg,
+          _tomThumbBitmap,
+          _tomThumbGlyphs,
+          _tomThumbFirst,
+        );
+        interp = img.Interpolation.nearest;
+      case 'picopixel':
+        canvas = _drawGfxFont(
+          msg,
+          _picopixelBitmap,
+          _picopixelGlyphs,
+          _picopixelFirst,
+        );
+        interp = img.Interpolation.nearest;
+      case 'block5x7':
+        canvas = _drawBlockFont(msg);
+        interp = img.Interpolation.nearest;
+      default:
+        final font = img.arial48;
+        final lines = msg.split(RegExp(r'[\n\r]'));
+        // Mirrors drawString's own layout: every line advances by the same
+        // height (tallest glyph used anywhere in the text), so a multi-line
+        // canvas sized this way lines up with what it draws, with no clipping
+        // or extra blank space.
+        var lineHeight = 0;
+        for (final cu in msg.codeUnits) {
+          final ch = font.characters[cu];
+          if (ch != null && ch.height + ch.yOffset > lineHeight) {
+            lineHeight = ch.height + ch.yOffset;
+          }
+        }
+        var w = 0;
+        for (final line in lines) {
+          var lw = 0;
+          for (final cu in line.codeUnits) {
+            lw += font.characterXAdvance(String.fromCharCode(cu));
+          }
+          if (lw > w) w = lw;
+        }
+        final h = math.max(1, lineHeight * lines.length);
+        canvas = img.Image(width: math.max(1, w), height: h);
+        img.fill(canvas, color: img.ColorRgb8(0, 0, 0));
+        img.drawString(
+          canvas,
+          msg,
+          font: font,
+          x: 0,
+          y: 0,
+          color: img.ColorRgb8(255, 255, 255),
+        );
+        interp = img.Interpolation.average;
+    }
+    // Horizontal: Size sets the letter height (a fraction of the model's row
+    // count), width follows. Vertical: letters stay upright, so Size instead
+    // sets the letter width (a fraction of the model's column count, the
+    // narrow axis they must fit across), height (the full stacked message)
+    // follows.
+    img.Image sized;
+    if (interp == img.Interpolation.nearest) {
+      // A pixel font: scale by a whole number only. A fractional nearest-
+      // neighbour scale duplicates some source pixels and drops others,
+      // which on a font this small can erase a 1px stroke entirely or
+      // stretch one side of a glyph more than the other.
+      final native = vertical ? canvas.width : canvas.height;
+      final scale = math.max(1, (target / native).round());
+      sized = img.copyResize(
+        canvas,
+        width: canvas.width * scale,
+        height: canvas.height * scale,
+        interpolation: interp,
+      );
+    } else {
+      sized = vertical
+          ? img.copyResize(
+              canvas,
+              width: math.max(1, target),
+              interpolation: interp,
+            )
+          : img.copyResize(
+              canvas,
+              height: math.max(1, target),
+              interpolation: interp,
+            );
+    }
+    _bw = sized.width;
+    _bh = sized.height;
+    _bright = Uint8List(_bw * _bh);
+    var o = 0;
+    for (var y = 0; y < _bh; y++) {
+      for (var x = 0; x < _bw; x++) {
+        _bright[o++] = sized.getPixel(x, y).r.toInt();
+      }
+    }
+  }
+
+  @override
+  void render(Ctx c) {
+    final gw = math.max(1, c.g.cols), gh = math.max(1, c.g.rows);
+    // Intensity sets the text's size as a fraction of whichever grid axis it
+    // must fit across (rows normally, columns when vertical), so it always
+    // fits regardless of font size. The low end goes small enough to show a
+    // pixel font near its native size even on a tall/wide grid.
+    final targetH = math.max(
+      1,
+      ((c.s.textVertical ? gw : gh) * (0.15 + 1.35 * c.int01)).round(),
+    );
+    final key = '${c.s.text}|$targetH|${c.s.textVertical}|${c.s.textFont}';
+    if (key != _key) {
+      _rebuild(c.s.text, targetH, c.s.textVertical, c.s.textFont);
+      _key = key;
+    }
+    if (c.s.text.isEmpty) {
+      c.fill(c.c2);
+      return;
+    }
+    final ph = c.s.textMode == 'static' ? 0.0 : c.phase();
+    // A nudge off center, each 0-255 (128 = centered); moves the whole text
+    // block without affecting how it scrolls.
+    final shiftX = (c.s.textX / 255 - 0.5) * gw;
+    final shiftY = (c.s.textY / 255 - 0.5) * gh;
+    // Grid position of the bitmap's own (0,0): the text travels fully off
+    // one edge and fully off the other, so it reads cleanly start to end.
+    double ox, oy;
+    switch (c.s.textMode) {
+      case 'left':
+        ox = gw - ph * (_bw + gw);
+        oy = (gh - _bh) / 2;
+      case 'right':
+        ox = -_bw + ph * (_bw + gw);
+        oy = (gh - _bh) / 2;
+      case 'up':
+        ox = (gw - _bw) / 2;
+        oy = gh - ph * (_bh + gh);
+      case 'down':
+        ox = (gw - _bw) / 2;
+        oy = -_bh + ph * (_bh + gh);
+      default: // static
+        ox = (gw - _bw) / 2;
+        oy = (gh - _bh) / 2;
+    }
+    final offX = (ox + shiftX).round(), offY = (oy + shiftY).round();
+    for (var i = 0; i < c.g.n; i++) {
+      final bx = c.g.col[i] - offX, by = c.g.row[i] - offY;
+      final lit = bx >= 0 && bx < _bw && by >= 0 && by < _bh;
+      final v = lit ? _bright[by * _bw + bx] / 255 : 0.0;
+      c.set(i, mix(c.c2, c.c1, v));
     }
   }
 }

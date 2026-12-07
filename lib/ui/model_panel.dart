@@ -21,6 +21,7 @@ class ModelPanel extends StatelessWidget {
     final info = effectById(e.effect);
     final isMedia = info.id == 'media';
     final isState = info.id == 'state';
+    final isText = info.id == 'text';
     // The State effect ignores Color 1 while it uses xLights' state colors.
     final statesOwnColors =
         e.stateColors && (stateDefOf(m.states, e)?.customColors ?? false);
@@ -203,6 +204,7 @@ class ModelPanel extends StatelessWidget {
           MediaSection(state: state, effect: e, onChanged: state.changed),
         ] else ...[
           if (isState) _StateSection(model: m, edit: edit),
+          if (isText) _TextSection(effect: e, edit: edit),
           const SizedBox(height: 4),
           Row(
             children: [
@@ -224,7 +226,7 @@ class ModelPanel extends StatelessWidget {
                 ),
             ],
           ),
-          if (!isState) ...[
+          if (!isState && !isText) ...[
             const SizedBox(height: 8),
             _Drop<String>(
               label: 'Palette',
@@ -744,6 +746,72 @@ class _StateSection extends StatelessWidget {
               style: TextStyle(fontSize: 12),
             ),
           ),
+        const SizedBox(height: 4),
+      ],
+    );
+  }
+}
+
+class _TextSection extends StatelessWidget {
+  const _TextSection({required this.effect, required this.edit});
+  final EffectSettings effect;
+  final void Function(VoidCallback) edit;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = effect;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 4),
+        TextFormField(
+          initialValue: e.text,
+          decoration: const InputDecoration(
+            labelText: 'Text',
+            helperText: 'Enter puts the next line underneath',
+            isDense: true,
+          ),
+          minLines: 1,
+          maxLines: 4,
+          keyboardType: TextInputType.multiline,
+          textInputAction: TextInputAction.newline,
+          onChanged: (v) => edit(() => e.text = v),
+        ),
+        const SizedBox(height: 8),
+        _Drop<String>(
+          label: 'Direction',
+          value: e.textMode,
+          items: textModes,
+          onChanged: (v) => edit(() => e.textMode = v),
+        ),
+        _Drop<String>(
+          label: 'Font',
+          value: e.textFont,
+          items: textFonts,
+          onChanged: (v) => edit(() => e.textFont = v),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text('Vertical text'),
+          subtitle: const Text(
+            'Upright letters stacked top to bottom, for a narrow or tall prop',
+          ),
+          value: e.textVertical,
+          onChanged: (v) => edit(() => e.textVertical = v),
+        ),
+        _Slider(
+          label: 'Horizontal position',
+          value: e.textX,
+          max: 255,
+          onChanged: (v) => edit(() => e.textX = v),
+        ),
+        _Slider(
+          label: 'Vertical position',
+          value: e.textY,
+          max: 255,
+          onChanged: (v) => edit(() => e.textY = v),
+        ),
         const SizedBox(height: 4),
       ],
     );
