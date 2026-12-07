@@ -7,7 +7,7 @@ import 'ui/home_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final state = ShowState();
+  final state = ShowState(autosave: true);
   await state.restore();
   runApp(SbShowBuilderApp(state: state));
 }
@@ -42,8 +42,14 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  final card = CardState();
+  final card = CardState(remember: true);
   var mode = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    card.restore(); // last show/card folders and choices
+  }
 
   @override
   void dispose() {

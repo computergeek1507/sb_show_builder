@@ -604,7 +604,12 @@ void main() {
       expect(
         () => espixelStickInputConfig({
           'input_config': {
-            'channels': {'0': {'type': 0, '0': {'type': 'DDP'}}},
+            'channels': {
+              '0': {
+                'type': 0,
+                '0': {'type': 'DDP'},
+              },
+            },
           },
         }, 'show.fseq'),
         throwsA(
@@ -628,7 +633,11 @@ void main() {
       final cfg = espixelStickOutputConfig(espOutputConfig(), cp);
       final channels = cfg['output_config']['channels'];
       expect(channels['scan'], {'DetectEnabled': false}, reason: 'untouched');
-      expect(channels['0']['type'], 3, reason: 'port 1 has a model: kept on its pixel mode');
+      expect(
+        channels['0']['type'],
+        3,
+        reason: 'port 1 has a model: kept on its pixel mode',
+      );
       expect(channels['0']['3']['pixel_count'], 60);
       expect(channels['0']['3']['color_order'], 'rgb');
       expect(
@@ -667,11 +676,10 @@ void main() {
         models: [on(c, strip(60, 'Z'), port: 1, px: 60)],
       );
       final cp = planPorts(show).controllers.first;
-      await EspixelStickDevice('10.0.0.6', client: client).configure(
-        cp,
-        'show.fseq',
-        (_) {},
-      );
+      await EspixelStickDevice(
+        '10.0.0.6',
+        client: client,
+      ).configure(cp, 'show.fseq', (_) {});
       expect(calls, [
         'GET /conf/output_config.json',
         'PUT /conf/output_config.json',

@@ -12,7 +12,7 @@ export 'discovery_web.dart' if (dart.library.io) 'discovery_io.dart';
 const sbDiscoveryPort = 48950;
 const sbDiscoveryMagic = 'SBDISCOVER';
 
-enum DeviceKind { sbPixel16, sbPlayer, falcon, genius, other }
+enum DeviceKind { sbPixel16, sbPlayer, fpp, falcon, genius, other }
 
 class FoundDevice {
   const FoundDevice({
@@ -45,6 +45,7 @@ class FoundDevice {
   String get kindLabel => switch (kind) {
     DeviceKind.sbPixel16 => 'SB Pixel 16',
     DeviceKind.sbPlayer => 'SB Player',
+    DeviceKind.fpp => model.isEmpty ? 'FPP' : 'FPP ($model)',
     DeviceKind.falcon => model.isEmpty ? 'Falcon' : model,
     DeviceKind.genius => model.isEmpty ? 'Genius' : model,
     DeviceKind.other => 'SB device',
@@ -142,7 +143,9 @@ FoundDevice? parseFppReply(List<int> data, String fromIp) {
   final extra = data.sublist(7, 7 + extraLen);
   if (extra[1] != 0) return null; // a probe, not a reply
   final type = extra[2];
-  final kind = type >= _fppFirstThirdPartyType && type <= 0x8f
+  final kind = type > 0 && type < _fppFirstThirdPartyType
+      ? DeviceKind.fpp
+      : type >= _fppFirstThirdPartyType && type <= 0x8f
       ? DeviceKind.falcon
       : type >= 0xa0 && type <= 0xaf
       ? DeviceKind.genius

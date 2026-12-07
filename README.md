@@ -41,6 +41,12 @@ Firmware for the devices lives in their own repos:
    right, bottom to top, or center outwards). **Apply this effect to all
    models** copies one effect to every prop. Effects are timed so the loop
    repeats without a jump.
+   **Single Strand (xLights)** follows xLights' effect of the same name:
+   **Chase** (Left-Right, Right-Left, Bounce from Left/Right, Dual Chase,
+   From/To Middle; number of chases, chase size, optional fading tail; speed
+   sets how fast they go round) or **Skips** (bands of lit pixels and gaps,
+   alternating Colors 1 and 3 over Color 2, advancing one pixel per beat).
+   The Direction setting chooses which way the "strand" runs on a 2D prop.
    **State (from xModel)** lights the states defined on the model in xLights
    (Model > States, saved in its `.xmodel`), such as the faces of a singing
    pumpkin or the digits of a clock. States are picked by name, and every
@@ -50,15 +56,24 @@ Firmware for the devices lives in their own repos:
    goes. A number with no state shows nothing, so a "Flap" with only 1 and
    3 goes up, down, up, down. Names without a number come last. **Draw
    over** lights another definition first, such as a "Static" full picture,
-   so an animation's black states switch parts of it off. If the state
+   so an animation's black states switch parts of it off. Its default,
+   **Automatic**, uses "Static" (or the largest other definition) when every
+   state is black, and nothing otherwise. If the state
    definition has its own colors, it uses them.
    Turn off **Use the state colors from xLights** to light every state in
    Color 1 instead.
+   **Edit states…** (or **Add states…** on a model without any) opens the
+   state editor. There you can add, rename and delete definitions and
+   states, give each state a color, and choose its nodes. Click a node to
+   add or remove it, or drag a box to add every node inside it (hold Ctrl
+   to remove them). You can also type numbers and ranges such as `1-10,15`.
 4. **Export**: **Write to SD card…** (desktop, Chrome, Edge) or **Save as
    ZIP…** (anywhere), then put the card in the controller.
 
 The layout plays every effect live at the show's frame rate. Drag a model to
-move it, and scroll over the selected one to resize it.
+move it. The selected model has handles: drag the round one above it to
+move it, a corner to resize it (hold Shift to resize freely), or an edge to
+stretch it. You can also scroll over it to resize it.
 
 Keyboard shortcuts for the selected model (Cmd instead of Ctrl on macOS; not
 while typing in a field):
@@ -203,6 +218,30 @@ so a browser can't talk to them) does the setup over the network:
 2. The sequence, playlist, schedule and `outputs.json` go to the SB Player's
    SD card through `POST /api/files`, and the player reboots and starts the
    show. Enter the player's IP in **Controllers…**.
+
+With **FPP (Falcon Player)** as the target, FPP (on a Raspberry Pi or
+BeagleBone) takes the SB Player's place: it plays the show and sends each
+controller its channels over E1.31 (unicast, or multicast for a controller
+with no IP) or DDP. Step 1 is the same; then, through FPP's REST API, as
+xLights' FPP Connect does:
+
+- the sequence goes to `sequences` (`PATCH /api/file/sequences` in 1 MB
+  chunks with `Upload-Name`/`Upload-Offset`/`Upload-Length`; older FPP gets
+  `POST /api/file/uploads/<name>` and a move);
+- FPP's E1.31/DDP output list is **replaced** with the show's controllers
+  (`/api/channel/output/universeOutputs`; DDP uses "keep channel numbers"),
+  other kinds of channel output are kept;
+- a playlist named after the show is saved (`/api/playlist/<name>`);
+- the schedule gets one entry for that playlist (the show's window in FPP's
+  own time zone, or all day every day for "loop forever"); its other entries
+  are kept;
+- fppd restarts so the outputs apply, and with no schedule the playlist
+  starts straight away.
+
+FPP must be in player mode. Enter its IP in **Controllers…**, or use
+**Discover**, which finds FPP too (FPP's own discovery ping) and offers **Use
+as FPP**. The export folder or ZIP also holds `fpp/universeOutputs.json` and
+the playlist, for setting it up by hand.
 
 With **Card for SB Pixel 16** it sends the sequence and `config.json` to the
 controller's SD card instead, saves the config and reboots it. Any other

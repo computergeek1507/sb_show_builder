@@ -132,3 +132,10 @@ class _IoWriter implements FsWriter {
     }
   }
 }
+
+/// [d]'s path, to reopen it next time with [dirAtPath].
+String? dirPath(FsDir d) => d is IoDir ? d.path : null;
+
+/// The folder at [path], if it still exists.
+Future<FsDir?> dirAtPath(String path) async =>
+    await Directory(path).exists() ? IoDir(path) : null;

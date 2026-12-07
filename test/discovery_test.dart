@@ -92,10 +92,12 @@ void main() {
     expect(d.model, 'Experience G16Pro');
   });
 
-  test('ignores a real FPP instance and other non-configurable replies', () {
-    // Below 0x80 is a real FPP instance, not a controller this app can
-    // configure.
-    expect(parseFppReply(fppReply(type: 0x0d), '1.2.3.4'), isNull);
+  test('finds a real FPP; ignores other non-configurable replies', () {
+    // Below 0x80 is a real FPP instance (here a Pi), usable as the player.
+    expect(
+      parseFppReply(fppReply(type: 0x0d), '1.2.3.4')!.kind,
+      DeviceKind.fpp,
+    );
     // WLED and Twinkly also speak this protocol but aren't configurable here.
     expect(parseFppReply(fppReply(type: 0xFB), '1.2.3.4'), isNull);
   });

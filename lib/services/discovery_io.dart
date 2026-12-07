@@ -28,7 +28,12 @@ Future<List<InternetAddress>> broadcastTargets() async {
 }
 
 /// Broadcasts [message] to [port] and collects every reply [parse] accepts,
-/// for [timeout]. Asks three times in case a packet is lost. Shared by
+/// for [timeout]. Asks five times, spread over the first part of the wait, in
+/// case a packet is lost: a device that hasn't talked to this computer for a
+/// while must look up its address (ARP) before it can answer, and may drop
+/// the first answers meanwhile. [also] are addresses asked directly as well
+/// (devices the show already knows), which doesn't depend on broadcasts
+/// reaching them. Shared by
 /// [discoverDevices] and [discoverFppDevices], which each parse and dedupe
 /// their own replies.
 ///
@@ -43,6 +48,7 @@ Future<List<T>> _broadcastAndCollect<T>({
   required T? Function(List<int> data, String fromIp) parse,
   required Duration timeout,
   List<InternetAddress>? targets,
+  List<String> also = const [],
   int bindPort = 0,
 }) async {
   RawDatagramSocket socket;
@@ -66,7 +72,12 @@ Future<List<T>> _broadcastAndCollect<T>({
       if (dev != null) found.add(dev);
     }
   });
-  final to = targets ?? await broadcastTargets();
+  final to = [
+    ...targets ?? await broadcastTargets(),
+    for (final ip in also.toSet())
+      if (InternetAddress.tryParse(ip.trim()) case final a?)
+        if (a.type == InternetAddressType.IPv4) a,
+  ];
   void ask() {
     for (final t in to) {
       try {
@@ -78,9 +89,10 @@ Future<List<T>> _broadcastAndCollect<T>({
   }
 
   ask();
+  final ms = timeout.inMilliseconds;
   final timers = [
-    Timer(Duration(milliseconds: timeout.inMilliseconds ~/ 6), ask),
-    Timer(Duration(milliseconds: timeout.inMilliseconds ~/ 2), ask),
+    for (final f in const [0.05, 0.15, 0.35, 0.6])
+      Timer(Duration(milliseconds: (ms * f).round()), ask),
   ];
   await Future<void>.delayed(timeout);
   for (final t in timers) {
@@ -95,8 +107,9 @@ Future<List<T>> _broadcastAndCollect<T>({
 /// One entry per device (by MAC, or by IP for a device without one), sorted
 /// by kind then name.
 Future<List<FoundDevice>> discoverDevices({
-  Duration timeout = const Duration(seconds: 2),
+  Duration timeout = const Duration(seconds: 3),
   List<InternetAddress>? targets,
+  List<String> also = const [],
   int port = sbDiscoveryPort,
 }) async {
   final replies = await _broadcastAndCollect<FoundDevice>(
@@ -105,6 +118,7 @@ Future<List<FoundDevice>> discoverDevices({
     parse: parseDiscoveryReply,
     timeout: timeout,
     targets: targets,
+    also: also,
   );
   final found = <String, FoundDevice>{};
   for (final d in replies) {
@@ -122,8 +136,9 @@ Future<List<FoundDevice>> discoverDevices({
 /// reply to their fixed control port, not to the prober's source port, so
 /// the two normally have to match.
 Future<List<FoundDevice>> discoverFppDevices({
-  Duration timeout = const Duration(seconds: 2),
+  Duration timeout = const Duration(seconds: 3),
   List<InternetAddress>? targets,
+  List<String> also = const [],
   int port = fppDiscoveryPort,
   int? bindPort,
 }) async {
@@ -134,6 +149,7 @@ Future<List<FoundDevice>> discoverFppDevices({
     parse: parseFppReply,
     timeout: timeout,
     targets: targets,
+    also: also,
   );
   final found = <String, FoundDevice>{};
   for (final d in replies) {

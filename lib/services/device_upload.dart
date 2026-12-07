@@ -20,6 +20,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../core/controllers.dart';
+import '../core/schedule.dart';
 import '../core/show.dart';
 
 class UploadException implements Exception {
@@ -600,8 +601,12 @@ Map<String, dynamic> _firstChannel(Object? channels) {
 /// indices).
 List<Map<String, dynamic>> _channelEntries(Object? channels) {
   if (channels is! Map) return const [];
-  final keys = channels.keys.map((k) => '$k').where((k) => int.tryParse(k) != null).toList()
-    ..sort((a, b) => int.parse(a).compareTo(int.parse(b)));
+  final keys =
+      channels.keys
+          .map((k) => '$k')
+          .where((k) => int.tryParse(k) != null)
+          .toList()
+        ..sort((a, b) => int.parse(a).compareTo(int.parse(b)));
   return [for (final k in keys) (channels[k] as Map).cast<String, dynamic>()];
 }
 
@@ -671,7 +676,9 @@ Map<String, dynamic> espixelStickOutputConfig(
     mode['group_size'] = 1;
     mode['brightness'] = m == null ? 0 : s.brightness;
     mode['prependnullcount'] = m == null ? 0 : s.nullPixels;
-    if (m != null) mode['color_order'] = colorOrders[s.colorOrder].toLowerCase();
+    if (m != null) {
+      mode['color_order'] = colorOrders[s.colorOrder].toLowerCase();
+    }
     ch['type'] = int.parse(key);
   }
   return cfg;
@@ -714,8 +721,173 @@ class EspixelStickDevice extends HttpDevice {
     await sendJson(
       'PUT',
       '/conf/input_config.json',
-      espixelStickInputConfig(inputConfig.cast<String, dynamic>(), fseqFileName),
+      espixelStickInputConfig(
+        inputConfig.cast<String, dynamic>(),
+        fseqFileName,
+      ),
     );
+  }
+}
+
+// ── FPP (Falcon Player) ──────────────────────────────────────────────────────
+// FPP's REST API (FalconChristmas/fpp www/api/index.php), used the way
+// xLights' FPP Connect uses it (src-core/controllers/FPP.cpp).
+
+/// Bytes per chunk of an FPP upload. FPP joins the chunks when they add up
+/// to Upload-Length; xLights sends 16 MB ones, smaller ones show progress.
+const fppUploadChunk = 1 << 20;
+
+class FppDevice extends HttpDevice {
+  FppDevice(super.ip, {super.client});
+
+  /// /api/system/info: its version, platform and "Mode" ("player",
+  /// "remote", ...). Fails if it isn't an FPP.
+  Future<Map<String, dynamic>> info() async {
+    final j = await getJson('/api/system/info');
+    if (j is! Map || (j['Version'] == null && j['Mode'] == null)) {
+      throw UploadException('$ip: not an FPP (no /api/system/info).');
+    }
+    return j.cast<String, dynamic>();
+  }
+
+  /// Uploads [bytes] to FPP's [dir] ("sequences") as [fileName]: PATCH
+  /// `/api/file/<dir>` in chunks with Upload-Name, Upload-Offset and
+  /// Upload-Length headers (FPP 7+; xLights' uploadFileV7). Older FPP
+  /// without it gets POST `/api/file/uploads/<name>` and a move.
+  Future<void> uploadFile(
+    String dir,
+    String fileName,
+    Uint8List bytes, {
+    void Function(double)? onProgress,
+  }) async {
+    for (var o = 0; o < bytes.length || o == 0; o += fppUploadChunk) {
+      final end = math.min(o + fppUploadChunk, bytes.length);
+      final req = http.Request('PATCH', url('/api/file/$dir'))
+        ..headers.addAll({
+          'Content-Type': 'application/offset+octet-stream',
+          'X-Requested-With': 'FPPConnect',
+          'Upload-Name': fileName,
+          'Upload-Offset': '$o',
+          'Upload-Length': '${bytes.length}',
+        })
+        ..bodyBytes = bytes.sublist(o, end);
+      final http.Response r;
+      try {
+        r = await http.Response.fromStream(
+          await client.send(req).timeout(timeout * 6),
+        );
+      } catch (e) {
+        _fail('upload of $fileName', e);
+      }
+      if (o == 0 && (r.statusCode == 404 || r.statusCode == 405)) {
+        return _uploadLegacy(fileName, bytes, onProgress);
+      }
+      final j = _decode('upload of $fileName', r);
+      onProgress?.call(bytes.isEmpty ? 1 : end / bytes.length);
+      if (end >= bytes.length) {
+        final size = j is Map ? '${j['size']}' : '';
+        if (size != '${bytes.length}') {
+          throw UploadException(
+            '$ip: upload of $fileName did not complete (${r.body}).',
+          );
+        }
+        return;
+      }
+    }
+  }
+
+  Future<void> _uploadLegacy(
+    String fileName,
+    Uint8List bytes,
+    void Function(double)? onProgress,
+  ) async {
+    final name = fileName; // url() encodes the path
+    try {
+      final r = await client
+          .post(
+            url('/api/file/uploads/$name'),
+            headers: const {
+              'Content-Type': 'application/octet-stream',
+              'X-Requested-With': 'FPPConnect',
+            },
+            body: bytes,
+          )
+          .timeout(timeout * 6);
+      _decode('upload of $fileName', r);
+    } on UploadException {
+      rethrow;
+    } catch (e) {
+      _fail('upload of $fileName', e);
+    }
+    onProgress?.call(1);
+    await getJson('/api/file/move/$name');
+  }
+
+  /// Replaces FPP's E1.31/DDP output list with [plan]'s controllers (other
+  /// kinds of channel output are kept).
+  Future<void> setOutputs(PortPlan plan) async {
+    Object? current;
+    try {
+      current = await getJson('/api/channel/output/universeOutputs');
+    } on UploadException {
+      current = null; // none yet
+    }
+    await sendJson(
+      'POST',
+      '/api/channel/output/universeOutputs',
+      mergeFppUniverseOutputs(current, plan),
+    );
+  }
+
+  /// Creates or replaces playlist [name].
+  Future<void> setPlaylist(String name, Map<String, dynamic> playlist) =>
+      sendJson('POST', '/api/playlist/$name', playlist);
+
+  /// Puts [schedule]'s entry for [playlist] in FPP's schedule (keeping the
+  /// other entries) and has the scheduler reload it.
+  Future<void> setSchedule(String playlist, ShowSchedule schedule) async {
+    final current = await getJson('/api/schedule');
+    await sendJson(
+      'POST',
+      '/api/schedule',
+      mergeFppSchedule(current, playlist, schedule),
+    );
+  }
+
+  Future<void> stopPlaylists() => postNoBody('/api/playlists/stop');
+
+  /// Restarts fppd so the new outputs apply (as xLights does), then waits
+  /// for it to answer again.
+  Future<void> restartFppd() async {
+    try {
+      await getJson('/api/system/fppd/restart');
+    } on UploadException {
+      // It may drop the connection while restarting.
+    }
+    for (var i = 0; i < 30; i++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      try {
+        final s = await getJson('/api/fppd/status');
+        if (s is Map && s['fppd'] != 'Not Running') return;
+      } on UploadException {
+        // not back yet
+      }
+    }
+    throw UploadException('$ip: fppd did not come back after a restart.');
+  }
+
+  /// Starts playlist [name] now, repeating.
+  Future<void> startPlaylist(String name) async {
+    try {
+      final r = await client
+          .post(url('/api/playlist/$name/start/true'))
+          .timeout(timeout);
+      _decode('starting $name', r);
+    } on UploadException {
+      rethrow;
+    } catch (e) {
+      _fail('starting $name', e);
+    }
   }
 }
 

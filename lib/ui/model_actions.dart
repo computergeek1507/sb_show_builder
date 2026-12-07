@@ -21,6 +21,11 @@ void removeModelWithUndo(
     SnackBar(
       content: Text(cut ? 'Cut $name' : 'Removed $name'),
       action: SnackBarAction(label: 'Undo', onPressed: undo),
+      // With an action Flutter keeps a SnackBar up until it's dismissed;
+      // let it go by itself so it doesn't cover the bottom bar.
+      persist: false,
+      duration: const Duration(seconds: 4),
+      showCloseIcon: true,
     ),
   );
 }

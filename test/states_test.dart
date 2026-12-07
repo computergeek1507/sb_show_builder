@@ -226,4 +226,47 @@ void main() {
     final px = ModelRenderer(m).render(const FrameTime(0, 0, 30, 0.025));
     expect([for (var i = 0; i < 4; i++) px[i * 3 + 2]], [0, 0xFF, 0xFF, 0xFF]);
   });
+
+  test('an all-black definition draws over Static automatically', () {
+    const penguin = '''
+<custommodel name="P" CustomWidth="4" CustomHeight="1" CustomModel="1,2,3,4">
+  <stateInfo Name="Waddle" Type="NodeRange" CustomColors="1"
+    s1="1" s1-Name="1" s1-Color="#000000"
+    s2="4" s2-Name="2" s2-Color="#000000" />
+  <stateInfo Name="Static" Type="NodeRange" CustomColors="1"
+    s1="1-4" s1-Name="body" s1-Color="#0000ff" />
+</custommodel>
+''';
+    final m = LayoutModel.fromWired(importXModel(penguin), source: 'test');
+    List<int> blue(EffectSettings e) {
+      m.effect = e;
+      final px = ModelRenderer(m).render(const FrameTime(0, 0, 30, 0.025));
+      return [for (var i = 0; i < 4; i++) px[i * 3 + 2]];
+    }
+
+    final e = EffectSettings(
+      effect: 'state',
+      stateDef: 'Waddle',
+      stateName: '1',
+    );
+    expect(stateBaseOf(m.states, e)?.name, 'Static');
+    expect(blue(e), [0, 0xFF, 0xFF, 0xFF]);
+    // Nothing chosen on purpose: all dark.
+    expect(blue(e..stateBase = stateNoBase), everyElement(0));
+    // With Color 1 instead of the state colors there is nothing to go over.
+    e
+      ..stateBase = ''
+      ..stateColors = false
+      ..colors = [0x0000FF, 0, 0];
+    expect(stateBaseOf(m.states, e), isNull);
+    expect(blue(e), [0xFF, 0, 0, 0]);
+    // A definition with colors draws over nothing by default.
+    expect(
+      stateBaseOf(
+        m.states,
+        EffectSettings(effect: 'state', stateDef: 'Static'),
+      ),
+      isNull,
+    );
+  });
 }

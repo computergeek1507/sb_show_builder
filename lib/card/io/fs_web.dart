@@ -169,3 +169,8 @@ class _WebWriter implements FsWriter {
     }
   }
 }
+
+/// A browser folder can't be reopened by path; it must be picked again.
+String? dirPath(FsDir d) => null;
+
+Future<FsDir?> dirAtPath(String path) async => null;

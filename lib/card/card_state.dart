@@ -1,4 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
+
+import '../io/platform.dart' as io;
 
 import 'core/card.dart';
 import 'core/fseq.dart';
@@ -7,6 +12,11 @@ import 'io/fs.dart';
 
 /// Everything the UI shows, and every action that touches the show or card folders.
 class CardState extends ChangeNotifier {
+  /// [remember]: save the folders and choices for the next run (the app
+  /// does; tests don't, so they never touch the user's saved settings).
+  CardState({this.remember = false});
+
+  final bool remember;
   FsDir? show, card;
   List<Controller> controllers = [];
   List<bool> use = [];
@@ -28,6 +38,106 @@ class CardState extends ChangeNotifier {
   bool busy = false;
   double progress = 0;
   bool _cancel = false;
+
+  // ── remembered between runs ────────────────────────────────────────────────
+
+  static const _settingsKey = 'xlights.settings';
+  Timer? _saveTimer;
+  bool _restoring = false;
+
+  /// Saves the folders and choices (soon, so a burst of clicks is one write).
+  void _remember() {
+    if (!remember || _restoring) return;
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 500), saveSettings);
+  }
+
+  /// What [restore] puts back: the show and card folders (desktop), which
+  /// controllers are used, the export target, the options, and which
+  /// sequences are left out. Controllers and sequences go by name, so they
+  /// still match after the show changes.
+  Map<String, dynamic> settingsJson() => {
+    if (show != null) 'show': ?dirPath(show!),
+    if (card != null) 'card': ?dirPath(card!),
+    'use': {
+      for (var i = 0; i < controllers.length; i++) controllers[i].name: use[i],
+    },
+    'target': target >= 0 && target < controllers.length
+        ? controllers[target].name
+        : '',
+    'trim': trim,
+    'copyAudio': copyAudio,
+    'unselected': [
+      for (var i = 0; i < sequences.length; i++)
+        if (!selected.contains(i)) sequences[i].name,
+    ],
+  };
+
+  Future<void> saveSettings() =>
+      io.storeSet(_settingsKey, jsonEncode(settingsJson()));
+
+  /// Reopens the last session's folders and choices.
+  Future<void> restore() async {
+    final text = await io.storeGet(_settingsKey);
+    if (text == null) return;
+    final Map<String, dynamic> j;
+    try {
+      j = (jsonDecode(text) as Map).cast<String, dynamic>();
+    } catch (_) {
+      return; // corrupt: start fresh
+    }
+    _restoring = true;
+    try {
+      trim = j['trim'] as bool? ?? trim;
+      copyAudio = j['copyAudio'] as bool? ?? copyAudio;
+      final showPath = j['show'] as String?;
+      if (showPath != null) {
+        final dir = await dirAtPath(showPath);
+        if (dir == null) {
+          say('Last show folder $showPath is gone; choose it again.');
+        } else {
+          await openShow(dir);
+          final saved = j['use'];
+          if (saved is Map) {
+            for (var i = 0; i < controllers.length; i++) {
+              final v = saved[controllers[i].name];
+              if (v is bool) use[i] = v && controllers[i].usable;
+            }
+          }
+          final t = j['target'];
+          target = t is String && t.isNotEmpty
+              ? controllers.indexWhere((c) => c.name == t)
+              : -1;
+          final off = {...(j['unselected'] as List? ?? const [])};
+          selected = {
+            for (var i = 0; i < sequences.length; i++)
+              if (!off.contains(sequences[i].name)) i,
+          };
+          say('Reopened ${dir.label}');
+        }
+      }
+      final cardPath = j['card'] as String?;
+      if (cardPath != null) {
+        final dir = await dirAtPath(cardPath);
+        if (dir == null) {
+          say('Last SD card folder $cardPath is not there; choose it again.');
+        } else {
+          await openCard(dir);
+        }
+      }
+    } catch (e) {
+      say('Could not reopen the last folders: $e');
+    } finally {
+      _restoring = false;
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _saveTimer?.cancel();
+    super.dispose();
+  }
 
   void say(String line) {
     log.add(line);
@@ -57,6 +167,7 @@ class CardState extends ChangeNotifier {
     use = [for (final c in controllers) c.usable && c.state == 'Active'];
     target = -1;
     await rescan();
+    _remember();
   }
 
   Future<void> rescan() async {
@@ -70,27 +181,32 @@ class CardState extends ChangeNotifier {
     sequences = [for (final n in names) (await dir.file(n))!];
     selected = {for (var i = 0; i < sequences.length; i++) i};
     notifyListeners();
+    _remember();
   }
 
   void select(int index, bool on) {
     on ? selected.add(index) : selected.remove(index);
     notifyListeners();
+    _remember();
   }
 
   void selectAll(bool on) {
     selected = on ? {for (var i = 0; i < sequences.length; i++) i} : {};
     notifyListeners();
+    _remember();
   }
 
   void setTarget(int controllerIndex) {
     target = controllerIndex;
     notifyListeners();
+    _remember();
   }
 
   void setOptions({bool? trim, bool? copyAudio}) {
     this.trim = trim ?? this.trim;
     this.copyAudio = copyAudio ?? this.copyAudio;
     notifyListeners();
+    _remember();
   }
 
   void addSequences(List<FsFile> files) {
@@ -103,6 +219,7 @@ class CardState extends ChangeNotifier {
 
   Future<void> openCard(FsDir dir) async {
     card = dir;
+    _remember();
     await reloadCard();
     say(
       'Card folder: ${cardSequences.length} sequences, ${playlists.length} playlists, '
@@ -147,6 +264,7 @@ class CardState extends ChangeNotifier {
   void toggle(int index, bool value) {
     use[index] = value;
     notifyListeners();
+    _remember();
   }
 
   /// Returns a message for the user when nothing was written.

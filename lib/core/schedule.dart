@@ -138,4 +138,40 @@ class ShowSchedule {
             },
           ],
         };
+
+  /// FPP's day code for [days]: 7 every day, 8 weekdays, 9 weekends, 0-6 one
+  /// day (Sunday = 0), else a mask 0x10000 | Sunday 0x4000 ... Saturday
+  /// 0x0100 (FPP Scheduler's INX_DAY_MASK values).
+  int get fppDay {
+    if (days == 0x7F) return 7;
+    if (days == 0x3E) return 8;
+    if (days == 0x41) return 9;
+    for (var i = 0; i < 7; i++) {
+      if (days == 1 << i) return i;
+    }
+    var mask = 0x10000;
+    for (var i = 0; i < 7; i++) {
+      if (days & (1 << i) != 0) mask |= 0x4000 >> i;
+    }
+    return mask;
+  }
+
+  /// One FPP schedule entry playing [playlist] in this window (repeating),
+  /// or all day every day when the schedule is off. FPP runs an end before
+  /// the start past midnight, as this schedule does.
+  Map<String, dynamic> fppEntry(String playlist) {
+    final all = !enabled || allDay;
+    String t(int m) => '${hhmm(m)}:00';
+    return {
+      'enabled': 1,
+      'playlist': playlist,
+      'day': enabled ? fppDay : 7,
+      'startTime': all ? '00:00:00' : t(start),
+      'endTime': all ? '24:00:00' : t(end),
+      'repeat': 1,
+      'startDate': '2020-01-01',
+      'endDate': '2099-12-31',
+      'stopType': 0,
+    };
+  }
 }

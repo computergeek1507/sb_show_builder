@@ -157,3 +157,8 @@ Future<Uint8List> videoToPngStream(
 }) => throw UnsupportedError(
   'Video is only available in the desktop app (it uses ffmpeg). Images and GIFs work here.',
 );
+
+/// Opens [url] in a new browser tab.
+Future<void> openUrl(String url) async {
+  web.window.open(url, '_blank');
+}

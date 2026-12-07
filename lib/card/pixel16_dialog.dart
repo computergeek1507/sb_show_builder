@@ -81,9 +81,8 @@ class _Pixel16DialogState extends State<_Pixel16Dialog> {
   Future<void> _find() async {
     setState(() => finding = true);
     try {
-      final found = (await discoverDevices()).where(
-        (d) => d.kind == DeviceKind.sbPixel16,
-      );
+      final found = (await discoverDevices(also: [ip.text]))
+          .where((d) => d.kind == DeviceKind.sbPixel16);
       if (!mounted) return;
       final pick = await showDialog<FoundDevice>(
         context: context,

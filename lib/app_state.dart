@@ -7,6 +7,12 @@ import 'core/show.dart';
 import 'io/platform.dart' as io;
 
 class ShowState extends ChangeNotifier {
+  /// [autosave]: keep the project in app data between runs. The app turns it
+  /// on; tests leave it off, so they never overwrite the user's autosave.
+  ShowState({this.autosave = false});
+
+  final bool autosave;
+
   static const _autosaveKey = 'autosave.project';
 
   Show show = Show();
@@ -199,12 +205,14 @@ class ShowState extends ChangeNotifier {
   }
 
   Future<void> _autosave() async {
+    if (!autosave) return;
     await io.storeSet(_autosaveKey, show.toProjectJson());
     await io.storeSet('$_autosaveKey.name', projectName);
   }
 
   /// Reopens the last session's project, if there is one.
   Future<void> restore() async {
+    if (!autosave) return;
     final text = await io.storeGet(_autosaveKey);
     if (text == null) return;
     try {

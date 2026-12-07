@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../core/controllers.dart';
 import '../core/show.dart';
+import '../io/platform.dart' as io;
 import '../services/discovery.dart';
 import 'discover_dialog.dart';
 import 'online_badge.dart';
@@ -27,7 +28,8 @@ class _ControllersDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final show = state.show;
     final plan = state.plan;
-    final player = show.settings.target == ExportTarget.player;
+    final player = show.settings.target.streams;
+    final fpp = show.settings.target == ExportTarget.fpp;
     final small = Theme.of(context).textTheme.bodySmall;
 
     void edit(VoidCallback f) {
@@ -67,7 +69,10 @@ class _ControllersDialog extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                player
+                fpp
+                    ? 'FPP sends each controller its own channels over E1.31 '
+                          '(unicast, or multicast with no IP) or DDP.'
+                    : player
                     ? 'The SB Player sends each controller its own channels over '
                           'unicast E1.31 or DDP (up to $maxPlayerOutputsPerProtocol '
                           'of each).'
@@ -84,8 +89,10 @@ class _ControllersDialog extends StatelessWidget {
                       child: TextFormField(
                         key: ValueKey('playerIp${discoverRevision.value}'),
                         initialValue: show.settings.playerIp,
-                        decoration: const InputDecoration(
-                          labelText: 'SB Player IP (for Upload to devices)',
+                        decoration: InputDecoration(
+                          labelText: fpp
+                              ? 'FPP IP (for Upload to devices)'
+                              : 'SB Player IP (for Upload to devices)',
                           hintText: '192.168.1.150',
                           isDense: true,
                         ),
@@ -98,7 +105,8 @@ class _ControllersDialog extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 12),
-                    OnlineBadge(ip: show.settings.playerIp, sbPixel16: true),
+                    OnlineBadge(ip: show.settings.playerIp, sbPixel16: !fpp),
+                    OpenPageButton(ip: show.settings.playerIp),
                   ],
                 ),
               ],
@@ -286,6 +294,7 @@ class _ControllerRow extends StatelessWidget {
                 ),
               ),
             ),
+            OpenPageButton(ip: c.ip),
             IconButton(
               tooltip: sheetTip,
               icon: const Icon(Icons.description_outlined),
@@ -432,6 +441,24 @@ class _ControllerRow extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// Opens the device at [ip]'s web page in the browser.
+class OpenPageButton extends StatelessWidget {
+  const OpenPageButton({super.key, required this.ip});
+  final String ip;
+
+  @override
+  Widget build(BuildContext context) {
+    final ok = isValidIpv4(ip.trim());
+    return IconButton(
+      tooltip: ok
+          ? 'Open http://${ip.trim()} in the browser'
+          : 'Set an IP first',
+      icon: const Icon(Icons.open_in_browser),
+      onPressed: ok ? () => io.openUrl('http://${ip.trim()}/') : null,
     );
   }
 }

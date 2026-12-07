@@ -38,6 +38,13 @@ class EffectSettings {
     this.textX = 128,
     this.textY = 128,
     this.textFont = 'smooth',
+    this.ssMode = 'chase',
+    this.chaseType = 'lr',
+    this.chases = 1,
+    this.chaseSize = 10,
+    this.chaseFade = false,
+    this.band = 3,
+    this.skip = 3,
   }) : colors = colors ?? [0xFF0000, 0x000000, 0x0000FF];
 
   String effect;
@@ -79,6 +86,20 @@ class EffectSettings {
   /// Which glyph set the Text effect draws with; see [textFonts].
   String textFont;
 
+  /// Single Strand (after xLights' effect): 'chase' or 'skips'.
+  String ssMode;
+
+  /// Chase: direction, see [chaseTypes]; how many chases; each one's length
+  /// as a percent of the line; and whether its tail fades (xLights' "3D
+  /// Fade"). Speed sets how fast they go round (xLights' "Rotations").
+  String chaseType;
+  int chases, chaseSize;
+  bool chaseFade;
+
+  /// Skips: [band] lit pixels, then [skip] dark ones, repeating; the
+  /// pattern advances one pixel per beat at the speed setting.
+  int band, skip;
+
   Map<String, dynamic> toJson() => {
     'effect': effect,
     'speed': speed,
@@ -99,6 +120,13 @@ class EffectSettings {
     if (textX != 128) 'textX': textX,
     if (textY != 128) 'textY': textY,
     if (textFont != 'smooth') 'textFont': textFont,
+    'ssMode': ssMode,
+    'chaseType': chaseType,
+    'chases': chases,
+    'chaseSize': chaseSize,
+    'chaseFade': chaseFade,
+    'band': band,
+    'skip': skip,
   };
 
   factory EffectSettings.fromJson(Map<String, dynamic> j) => EffectSettings(
@@ -137,6 +165,15 @@ class EffectSettings {
     textFont: textFonts.containsKey(j['textFont'])
         ? j['textFont'] as String
         : 'smooth',
+    ssMode: j['ssMode'] == 'skips' ? 'skips' : 'chase',
+    chaseType: chaseTypes.containsKey(j['chaseType'])
+        ? j['chaseType'] as String
+        : 'lr',
+    chases: (j['chases'] as num? ?? 1).toInt().clamp(1, 20),
+    chaseSize: (j['chaseSize'] as num? ?? 10).toInt().clamp(1, 100),
+    chaseFade: j['chaseFade'] == true,
+    band: (j['band'] as num? ?? 3).toInt().clamp(1, 50),
+    skip: (j['skip'] as num? ?? 3).toInt().clamp(0, 50),
   );
 
   EffectSettings copy() => EffectSettings.fromJson(toJson());
@@ -164,6 +201,17 @@ const mappings = {
   'horizontal': 'Left → right',
   'vertical': 'Bottom → top',
   'radial': 'Center → out',
+};
+
+/// Single Strand chase directions, as xLights names them.
+const chaseTypes = {
+  'lr': 'Left-Right',
+  'rl': 'Right-Left',
+  'bounceL': 'Bounce from Left',
+  'bounceR': 'Bounce from Right',
+  'dual': 'Dual Chase',
+  'fromMiddle': 'From Middle',
+  'toMiddle': 'To Middle',
 };
 
 const mediaFits = {
@@ -933,6 +981,14 @@ final List<EffectInfo> effects = [
   ),
 
   EffectInfo(
+    'singleStrand',
+    'Single Strand (xLights)',
+    () => _Fn(_renderSingleStrand),
+    intensityLabel: '—',
+    colorSlots: const [0, 1, 2],
+  ),
+
+  EffectInfo(
     'wave',
     'Color Waves',
     () => _Fn((c) {
@@ -950,8 +1006,88 @@ final List<EffectInfo> effects = [
   ),
 ];
 
+/// xLights' Single Strand effect along the line (the Direction setting picks
+/// which way the "line" runs on a 2D prop).
+///
+/// Chase: [EffectSettings.chases] chases, each [EffectSettings.chaseSize]
+/// percent of the line, going round at the speed setting in the chosen
+/// [chaseTypes] pattern; Color 1 (or the palette across each chase, when one
+/// is chosen), with an optional fading tail, over Color 2.
+///
+/// Skips: [EffectSettings.band] lit pixels then [EffectSettings.skip] in
+/// Color 2, repeating, the bands alternating Colors 1 and 3, advancing one
+/// pixel per beat.
+void _renderSingleStrand(Ctx c) {
+  final s = c.s;
+  final bg = c.c2;
+  if (s.ssMode == 'skips') {
+    final period = s.band + s.skip;
+    final shift = s.speed == 0 ? 0 : c.cycles(4).floor();
+    for (var i = 0; i < c.g.n; i++) {
+      final k = c.g.k[i] - shift;
+      final inPeriod = k % period;
+      final bandNo = (k / period).floor();
+      c.set(i, inPeriod < s.band ? (bandNo.isEven ? c.c1 : c.c3) : bg);
+    }
+    return;
+  }
+
+  final size = s.chaseSize / 100;
+  final n = s.chases;
+  final ph = c.phase();
+  final usePal = s.palette != 'default';
+  // Bouncing chases go there and back in one cycle; the rest start again.
+  final bounce = s.chaseType == 'bounceL' || s.chaseType == 'bounceR';
+  for (var i = 0; i < c.g.n; i++) {
+    var x = c.g.p[i];
+    switch (s.chaseType) {
+      case 'rl' || 'bounceR':
+        x = 1 - x;
+      case 'fromMiddle':
+        x = (x - .5).abs() * 2;
+      case 'toMiddle':
+        x = 1 - (x - .5).abs() * 2;
+      case 'dual':
+        x = math.min(x, 1 - x) * 2;
+    }
+    // How far behind a chase's head this pixel is, 0 (head) .. size (tail);
+    // the nearest chase wins.
+    var best = double.infinity;
+    var bestChase = 0;
+    for (var j = 0; j < n; j++) {
+      final double head;
+      if (bounce) {
+        // Head sweeps 0 → 1 + size → 0, so the chase fully leaves each end.
+        final t = _fract(ph + j / n);
+        final tri = t < .5 ? t * 2 : 2 - t * 2;
+        head = tri * (1 + size);
+      } else {
+        head = _fract(ph + j / n) * (1 + size);
+      }
+      // The head runs on past the end by [size], so a chase leaves fully
+      // before it starts again: no wrapping round.
+      final d = head - x;
+      if (d >= 0 && d < size && d < best) {
+        best = d;
+        bestChase = j;
+      }
+    }
+    if (best == double.infinity) {
+      c.set(i, bg);
+      continue;
+    }
+    final along = size <= 0 ? 0.0 : best / size; // 0 head .. 1 tail
+    final col = usePal ? c.pal.at(along + bestChase / n) : c.c1;
+    c.set(i, s.chaseFade ? mix(bg, col, 1 - along) : col);
+  }
+}
+
 /// [EffectSettings.stateName] that steps through the states one at a time.
 const stateCycle = '<cycle>';
+
+/// [EffectSettings.stateBase] for drawing over nothing; '' picks one
+/// automatically (see [stateBaseOf]).
+const stateNoBase = '<none>';
 
 /// The model state definition [s] names: the one called [EffectSettings.stateDef],
 /// else the model's first.
@@ -960,6 +1096,40 @@ StateDef? stateDefOf(List<StateDef> defs, EffectSettings s) {
     if (d.name == s.stateDef) return d;
   }
   return defs.isEmpty ? null : defs.first;
+}
+
+/// Whether [d] only switches pixels off when drawn with [s]: every state is
+/// black (an xLights animation meant to go over a full picture).
+bool _onlyBlack(StateDef d, EffectSettings s) =>
+    s.stateColors &&
+    d.customColors &&
+    d.states.every((st) {
+      final c = st.color;
+      return c != null && (c >> 16) + (c >> 8 & 255) + (c & 255) < 24;
+    });
+
+/// The definition drawn under the State effect's: the one named by
+/// [EffectSettings.stateBase]; none for [stateNoBase]; and when it is ''
+/// (automatic), none unless the chosen definition only switches pixels off,
+/// then "Static" if the model has it, else its largest definition that
+/// lights something.
+StateDef? stateBaseOf(List<StateDef> defs, EffectSettings s) {
+  final def = stateDefOf(defs, s);
+  if (def == null || s.stateBase == stateNoBase) return null;
+  for (final d in defs) {
+    if (d.name == s.stateBase && d != def) return d;
+  }
+  if (!_onlyBlack(def, s)) return null;
+  final lit = [
+    for (final d in defs)
+      if (d != def && !_onlyBlack(d, s)) d,
+  ];
+  if (lit.isEmpty) return null;
+  for (final d in lit) {
+    if (d.name.trim().toLowerCase() == 'static') return d;
+  }
+  int size(StateDef d) => d.states.fold(0, (n, st) => n + st.nodes.length);
+  return lit.reduce((a, b) => size(b) > size(a) ? b : a);
 }
 
 /// Lights the nodes of the chosen model state, in its own color when the
@@ -983,9 +1153,8 @@ void _renderState(Ctx c) {
   }
 
   // The base picture first; the chosen states (black ones too) draw over it.
-  for (final b in c.states) {
-    if (b.name == c.s.stateBase && b != def) draw(b, b.states);
-  }
+  final base = stateBaseOf(c.states, c.s);
+  if (base != null) draw(base, base.states);
   if (c.s.stateName.isEmpty) {
     draw(def, def.states);
   } else if (c.s.stateName == stateCycle) {

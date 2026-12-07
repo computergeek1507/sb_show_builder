@@ -128,6 +128,27 @@ class StateDef {
 int? _endNumber(String n) =>
     int.tryParse(RegExp(r'(\d+)\s*$').firstMatch(n)?[1] ?? '');
 
+/// [nodes] (0-based) as xLights writes them: 1-based numbers and ranges,
+/// e.g. "1-3,7".
+String nodeSpec(Iterable<int> nodes) {
+  final sorted = nodes.toSet().toList()..sort();
+  final parts = <String>[];
+  for (var i = 0; i < sorted.length; i++) {
+    final a = sorted[i];
+    var b = a;
+    while (i + 1 < sorted.length && sorted[i + 1] == b + 1) {
+      b = sorted[++i];
+    }
+    parts.add(a == b ? '${a + 1}' : '${a + 1}-${b + 1}');
+  }
+  return parts.join(',');
+}
+
+/// Reads node numbers and ranges ("1-3,7") into 0-based indexes below
+/// [nodeCount].
+List<int> parseNodeSpec(String spec, int nodeCount) =>
+    _nodes(spec, null, nodeCount);
+
 List<StateDef> statesFromJson(Object? j) => [
   if (j is List)
     for (final d in j) ?StateDef.fromJson(d),

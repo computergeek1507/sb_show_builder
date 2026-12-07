@@ -222,6 +222,8 @@ class _HomePageState extends State<HomePage> {
           'outputs.json': text(buildPlayerOutputsJson(plan)),
           'playlists/$name.json': text(buildPlayerPlaylistJson(name)),
           'schedule.json': text(buildPlayerScheduleJson(name, st.schedule)),
+        },
+        if (st.target.streams) ...{
           for (final MapEntry(key: cp, value: path) in controllerConfigPaths(
             plan,
           ).entries)
@@ -230,6 +232,16 @@ class _HomePageState extends State<HomePage> {
             plan,
           ).entries)
             path: text(buildSetupSheet(cp, sequence: name)),
+        },
+        if (st.target == ExportTarget.fpp) ...{
+          'fpp/universeOutputs.json': text(
+            const JsonEncoder.withIndent('  ')
+                .convert(mergeFppUniverseOutputs(null, plan)),
+          ),
+          'fpp/$name.playlist.json': text(
+            const JsonEncoder.withIndent('  ')
+                .convert(buildFppPlaylist(name, '$name.fseq', st.seconds)),
+          ),
         },
         'sequences/$name.fseq': fseq,
         '$name.sbshow': text(state.show.toProjectJson()),
@@ -273,6 +285,25 @@ class _HomePageState extends State<HomePage> {
           'sending each controller its channels.\n\n'
           'schedule.json replaces any schedule already on the card.'
           '${st.schedule.enabled ? ' Set the player\'s time zone on its Config page ("Upload to devices" does it for you).' : ''}'
+          '${_warningsText(plan)}';
+    }
+    if (st.target == ExportTarget.fpp) {
+      final paths = controllerConfigPaths(plan);
+      final sheets = setupSheetPaths(plan);
+      return '$where\n\n'
+          '  sequences/${st.fileName}.fseq  (${st.frames} frames, ${plan.channels} channels, $mb MB)\n'
+          '  fpp/universeOutputs.json  (its E1.31/DDP outputs, one per controller)\n'
+          '  fpp/${st.fileName}.playlist.json  (the playlist)\n'
+          '${paths.values.map((p) => '  $p\n').join()}'
+          '${sheets.values.map((p) => '  $p  (settings to enter by hand)\n').join()}'
+          '  ${st.fileName}.sbshow  (this project, so you can reopen it later)\n\n'
+          '"Upload to devices…" sets up the controllers it can, then sends FPP the '
+          'sequence, replaces its E1.31/DDP outputs with these controllers, saves '
+          'playlist "${st.fileName}", '
+          "${st.schedule.enabled ? "schedules it (${st.schedule.summary}, in FPP's own time zone)" : 'schedules it all day and starts it'}, "
+          'and restarts fppd. Other schedule entries are kept.\n\n'
+          "By hand: upload the FSEQ in FPP's File Manager, enter the outputs under "
+          'Input/Output Setup > Channel Outputs, and make a playlist.'
           '${_warningsText(plan)}';
     }
     if (st.target == ExportTarget.falcon) {
@@ -407,6 +438,7 @@ class _HomePageState extends State<HomePage> {
       '${state.show.settings.fileName}_'
       '${switch (state.show.settings.target) {
         ExportTarget.player => 'sbplayer',
+        ExportTarget.fpp => 'fpp',
         ExportTarget.falcon => 'falcon',
         ExportTarget.genius => 'genius',
         ExportTarget.espixelStick => 'espixelstick',
@@ -721,6 +753,10 @@ class _HomePageState extends State<HomePage> {
                         DropdownMenuItem(
                           value: ExportTarget.player,
                           child: Text('Card for SB Player'),
+                        ),
+                        DropdownMenuItem(
+                          value: ExportTarget.fpp,
+                          child: Text('FPP (Falcon Player)'),
                         ),
                         DropdownMenuItem(
                           value: ExportTarget.falcon,

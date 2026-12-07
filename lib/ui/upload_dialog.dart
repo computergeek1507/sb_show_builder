@@ -82,43 +82,120 @@ class _UploadDialogState extends State<_UploadDialog> {
     }
   }
 
+  /// Sets up each controller the player streams to.
+  Future<void> _configureControllers() async {
+    for (final cp in widget.plan.used) {
+      final c = cp.controller;
+      final s = _begin(
+        '${c.name} (${c.model.label}, ${cp.multicast ? 'multicast' : c.ip})',
+      );
+      if (cp.multicast) {
+        _end(
+          s,
+          _Status.skipped,
+          'No IP set, so it is fed by multicast and can\'t be set up over '
+          'the network. Enter its IP to have it configured, or enter the '
+          'settings from setup/${controllerFileNames(widget.plan)[cp]}.txt '
+          'in its web page.',
+        );
+        continue;
+      }
+      try {
+        final done = await configureController(cp, (l) => _log(s, l));
+        if (done) {
+          _end(s, _Status.ok, 'Configured.');
+        } else {
+          _end(
+            s,
+            _Status.skipped,
+            'This controller can\'t be set up over the network. Enter the '
+            'settings from setup/${controllerFileNames(widget.plan)[cp]}.txt '
+            'in its web page.',
+          );
+        }
+      } catch (e) {
+        _end(s, _Status.failed, '$e');
+      }
+    }
+  }
+
+  /// Sends the show to FPP: sequence, E1.31/DDP outputs, playlist and
+  /// schedule, then restarts fppd so the outputs apply.
+  Future<void> _uploadToFpp() async {
+    final st = widget.show.settings;
+    final name = st.fileName;
+    final s = _begin('FPP (${st.playerIp})');
+    try {
+      final d = FppDevice(st.playerIp);
+      final info = await d.info();
+      final mode = '${info['Mode'] ?? ''}';
+      _log(
+        s,
+        'FPP ${info['Version'] ?? ''} on ${info['Platform'] ?? 'unknown'}'
+        '${mode.isEmpty ? '' : ', $mode mode'}.',
+      );
+      if (mode.toLowerCase().contains('remote')) {
+        _log(
+          s,
+          'It is in remote mode, so it only follows a master. Set it to '
+          'player mode (FPP Settings) for it to play this show itself.',
+        );
+      }
+      _log(s, 'Stopping what it plays…');
+      await d.stopPlaylists();
+      final bytes = widget.files['sequences/$name.fseq']!;
+      _log(
+        s,
+        'Sending $name.fseq (${(bytes.length / 1024).toStringAsFixed(0)} KB)…',
+      );
+      await d.uploadFile(
+        'sequences',
+        '$name.fseq',
+        bytes,
+        onProgress: (v) => setState(() => _progress = v),
+      );
+      setState(() => _progress = null);
+      _log(
+        s,
+        'Setting its E1.31/DDP outputs to ${widget.plan.used.length} '
+        'controller(s)…',
+      );
+      await d.setOutputs(widget.plan);
+      _log(s, 'Saving playlist "$name"…');
+      await d.setPlaylist(
+        name,
+        buildFppPlaylist(name, '$name.fseq', st.seconds),
+      );
+      _log(
+        s,
+        st.schedule.enabled
+            ? "Scheduling it: ${st.schedule.summary} (in FPP's own time zone)…"
+            : 'Scheduling it all day, every day…',
+      );
+      await d.setSchedule(name, st.schedule);
+      _log(s, 'Restarting fppd so the outputs apply…');
+      await d.restartFppd();
+      if (!st.schedule.enabled) {
+        _log(s, 'Starting the playlist…');
+        await d.startPlaylist(name);
+      }
+      _end(
+        s,
+        _Status.ok,
+        st.schedule.enabled
+            ? 'Its scheduler plays the show ${st.schedule.summary}.'
+            : 'It plays the show in a loop.',
+      );
+    } catch (e) {
+      _end(s, _Status.failed, '$e');
+    }
+  }
+
   Future<void> _run() async {
     final st = widget.show.settings;
     final name = st.fileName;
     if (st.target == ExportTarget.player) {
-      for (final cp in widget.plan.used) {
-        final c = cp.controller;
-        final s = _begin(
-          '${c.name} (${c.model.label}, ${cp.multicast ? 'multicast' : c.ip})',
-        );
-        if (cp.multicast) {
-          _end(
-            s,
-            _Status.skipped,
-            'No IP set, so it is fed by multicast and can\'t be set up over '
-            'the network. Enter its IP to have it configured, or enter the '
-            'settings from setup/${controllerFileNames(widget.plan)[cp]}.txt '
-            'in its web page.',
-          );
-          continue;
-        }
-        try {
-          final done = await configureController(cp, (l) => _log(s, l));
-          if (done) {
-            _end(s, _Status.ok, 'Configured.');
-          } else {
-            _end(
-              s,
-              _Status.skipped,
-              'This controller can\'t be set up over the network. Enter the '
-              'settings from setup/${controllerFileNames(widget.plan)[cp]}.txt '
-              'in its web page.',
-            );
-          }
-        } catch (e) {
-          _end(s, _Status.failed, '$e');
-        }
-      }
+      await _configureControllers();
       final s = _begin('SB Player (${st.playerIp})');
       try {
         final d = SbDevice(st.playerIp);
@@ -146,6 +223,9 @@ class _UploadDialogState extends State<_UploadDialog> {
           '(sb_player_esp after the upload change).',
         );
       }
+    } else if (st.target == ExportTarget.fpp) {
+      await _configureControllers();
+      await _uploadToFpp();
     } else if (st.target == ExportTarget.falcon) {
       final cp = widget.plan.used.first;
       final c = cp.controller;
@@ -153,7 +233,10 @@ class _UploadDialogState extends State<_UploadDialog> {
       try {
         final d = FalconV4Device(c.ip);
         final bytes = widget.files['sequences/$name.fseq']!;
-        _log(s, 'Sending $name.fseq (${(bytes.length / 1024).toStringAsFixed(0)} KB)…');
+        _log(
+          s,
+          'Sending $name.fseq (${(bytes.length / 1024).toStringAsFixed(0)} KB)…',
+        );
         await d.uploadSequence(
           bytes,
           '$name.fseq',
@@ -179,7 +262,10 @@ class _UploadDialogState extends State<_UploadDialog> {
       try {
         final d = GeniusDevice(c.ip);
         final bytes = widget.files['sequences/$name.fseq']!;
-        _log(s, 'Sending $name.fseq (${(bytes.length / 1024).toStringAsFixed(0)} KB)…');
+        _log(
+          s,
+          'Sending $name.fseq (${(bytes.length / 1024).toStringAsFixed(0)} KB)…',
+        );
         await d.uploadSequence(
           bytes,
           '$name.fseq',
@@ -188,11 +274,7 @@ class _UploadDialogState extends State<_UploadDialog> {
         setState(() => _progress = null);
         _log(s, 'Setting standalone player mode and pixel ports…');
         await d.configure(cp, (l) => _log(s, l), standalone: true);
-        _end(
-          s,
-          _Status.ok,
-          'It loops the sequence standalone.',
-        );
+        _end(s, _Status.ok, 'It loops the sequence standalone.');
       } catch (e) {
         _end(s, _Status.failed, '$e');
       }
@@ -203,7 +285,10 @@ class _UploadDialogState extends State<_UploadDialog> {
       try {
         final d = EspixelStickDevice(c.ip);
         final bytes = widget.files['sequences/$name.fseq']!;
-        _log(s, 'Sending $name.fseq (${(bytes.length / 1024).toStringAsFixed(0)} KB)…');
+        _log(
+          s,
+          'Sending $name.fseq (${(bytes.length / 1024).toStringAsFixed(0)} KB)…',
+        );
         await d.uploadSequence(
           bytes,
           '$name.fseq',
@@ -318,8 +403,11 @@ class _UploadDialogState extends State<_UploadDialog> {
 String? uploadProblem(Show show, PortPlan plan) {
   if (!plan.ok) return 'Fix the problems in the bottom bar first.';
   final st = show.settings;
-  if (st.target == ExportTarget.player) {
+  if (st.target.streams) {
     if (!isValidIpv4(st.playerIp)) {
+      if (st.target == ExportTarget.fpp) {
+        return "Enter FPP's IP address in Controllers….";
+      }
       return 'Enter the SB Player\'s IP address in Controllers….';
     }
     return null;

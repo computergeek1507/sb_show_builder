@@ -76,7 +76,10 @@ class LayoutModel {
 
   /// Node positions in wiring order, normalised 0..1, y down: x0,y0,x1,y1...
   final Float64List xy;
-  final double aspect; // width / height of the model's bounding box
+
+  /// Width / height of the model on the stage. Starts as its bounding box's
+  /// and changes when it is stretched on the canvas.
+  double aspect;
 
   // Placement on the stage (stage units, center point).
   double x, y, width;
@@ -99,7 +102,7 @@ class LayoutModel {
   EffectSettings effect;
 
   /// State definitions read from its .xmodel, for the State effect.
-  final List<StateDef> states;
+  List<StateDef> states;
 
   int get nodeCount => xy.length ~/ 2;
   int get capacity => portCount * pixelsPerPort;
@@ -317,6 +320,21 @@ enum ExportTarget {
   /// /conf/output_config.json - its own web UI's API) so its "FPP Remote"
   /// input plays it standalone, with no SB Player or actual FPP needed.
   espixelStick,
+
+  /// Falcon Player (FPP, on a Raspberry Pi or BeagleBone) plays the FSEQ and
+  /// sends each controller its channels over E1.31 or DDP, as the SB Player
+  /// does. The app uploads the sequence, its output list, a playlist and a
+  /// schedule over FPP's REST API (see FppDevice).
+  fpp,
+}
+
+extension ExportTargetX on ExportTarget {
+  /// A player (SB Player or FPP) streams the show to the controllers over
+  /// E1.31/DDP, rather than one controller playing it from its own card.
+  bool get streams => this == ExportTarget.player || this == ExportTarget.fpp;
+
+  /// What plays the show, for messages: "the SB Player" or "FPP".
+  String get playerName => this == ExportTarget.fpp ? 'FPP' : 'the SB Player';
 }
 
 /// The SB Player has 8 E1.31 and 8 DDP outputs (MAX_E131_OUTPUTS and
@@ -434,7 +452,8 @@ class ShowSettings {
   String fileName; // written as /sequences/<fileName>.fseq
   ExportTarget target;
 
-  /// SB Player address for "Upload to devices" (SB Player target).
+  /// SB Player or FPP address for "Upload to devices" (SB Player and FPP
+  /// targets).
   String playerIp;
 
   /// MAC of the SB Player found by Discover, '' if never found.
@@ -714,7 +733,9 @@ class PortPlan {
 PortPlan planPorts(Show show) {
   final errors = <String>[], warnings = <String>[];
   final multi = show.controllers.length > 1;
-  final player = show.settings.target == ExportTarget.player;
+  final target = show.settings.target;
+  final player = target.streams;
+  final sbPlayer = target == ExportTarget.player;
   final plans = [
     for (final c in show.controllers)
       ControllerPlan(c, [for (var p = 1; p <= c.portCount; p++) PortSlot(p)]),
@@ -791,7 +812,11 @@ PortPlan planPorts(Show show) {
     final (wantAutoConfig, article, name) = switch (show.settings.target) {
       ExportTarget.falcon => (AutoConfig.falconV4, 'A', 'Falcon V4/V5'),
       ExportTarget.genius => (AutoConfig.genius, 'A', 'Genius'),
-      ExportTarget.espixelStick => (AutoConfig.espixelStick, 'An', 'ESPixelStick'),
+      ExportTarget.espixelStick => (
+        AutoConfig.espixelStick,
+        'An',
+        'ESPixelStick',
+      ),
       _ => (AutoConfig.sbPixel16, 'An', 'SB Pixel 16'),
     };
     if (used.length > 1) {
@@ -817,7 +842,7 @@ PortPlan planPorts(Show show) {
       if (!isValidIpv4(c.ip)) {
         errors.add(
           c.ip.trim().isEmpty
-              ? "Enter $who's IP address in Controllers…; the SB Player sends "
+              ? "Enter $who's IP address in Controllers…; ${target.playerName} sends "
                     '${cp.ddp ? 'DDP to it (DDP is unicast only)' : 'E1.31 to it, and an SB Pixel 16 does not listen to multicast'}.'
               : '${c.ip} is not a valid IP address for ${c.name}.',
         );
@@ -862,7 +887,7 @@ PortPlan planPorts(Show show) {
     }
     for (final ddp in [false, true]) {
       final n = used.where((p) => p.ddp == ddp).length;
-      if (n > maxPlayerOutputsPerProtocol) {
+      if (sbPlayer && n > maxPlayerOutputsPerProtocol) {
         errors.add(
           'The SB Player has $maxPlayerOutputsPerProtocol '
           '${ddp ? 'DDP' : 'E1.31'} outputs, but $n controllers use '
@@ -871,7 +896,7 @@ PortPlan planPorts(Show show) {
         );
       }
     }
-    if (used.any((p) => p.ddp)) {
+    if (sbPlayer && used.any((p) => p.ddp)) {
       warnings.add(
         'DDP needs SB Player firmware with the standard DDP header '
         '(sb_player_esp after the DDP fix); older players send it wrongly.',
@@ -1017,3 +1042,103 @@ String buildPlayerPlaylistJson(String name) =>
 String buildPlayerScheduleJson(String name, [ShowSchedule? schedule]) =>
     const JsonEncoder.withIndent('  ')
         .convert((schedule ?? ShowSchedule()).playerJson('$name.json'));
+
+// ── FPP ──────────────────────────────────────────────────────────────────────
+
+/// FPP's `universes` channel output (the entry in
+/// /api/channel/output/universeOutputs) sending each controller its channels,
+/// as xLights' FPP Connect builds it (FPP.cpp CreateUniverseFile): E1.31
+/// type 1 unicast / 0 multicast, one entry per controller with
+/// `universeCount` universes; DDP type 4 ("keep channel numbers": offsets
+/// counted from the start of the show, as the SB Player sends them and as
+/// the controllers are set up, see [ControllerPlan.inputBase]).
+Map<String, dynamic> buildFppUniverseOutput(PortPlan plan) => {
+  'type': 'universes',
+  'enabled': 1,
+  'timeout': 1000,
+  'startChannel': 1,
+  'channelCount': -1,
+  'universes': [
+    for (final cp in plan.used)
+      if (cp.ddp)
+        {
+          'active': 1,
+          'description': cp.controller.name,
+          'id': 0,
+          'startChannel': cp.channelStart + 1,
+          'channelCount': cp.channels,
+          'type': 4,
+          'address': cp.controller.ip.trim(),
+          'priority': 0,
+          'monitor': 1,
+          'deDuplicate': 0,
+          'universeCount': 1,
+        }
+      else
+        {
+          'active': 1,
+          'description': cp.controller.name,
+          'id': cp.universeStart,
+          'startChannel': cp.channelStart + 1,
+          'channelCount': cp.universeSize,
+          'type': cp.multicast ? 0 : 1,
+          'address': cp.multicast ? '' : cp.controller.ip.trim(),
+          'priority': 0,
+          'monitor': 1,
+          'deDuplicate': 0,
+          'universeCount': cp.universeCount,
+        },
+  ],
+};
+
+/// FPP's universeOutputs document with [plan]'s output in place of any
+/// `universes` entry in [current] (what FPP had); other kinds of channel
+/// output in it are kept.
+Map<String, dynamic> mergeFppUniverseOutputs(Object? current, PortPlan plan) {
+  final outs = current is Map && current['channelOutputs'] is List
+      ? [
+          for (final o in current['channelOutputs'] as List)
+            if (o is Map && o['type'] != 'universes') o,
+        ]
+      : <Object>[];
+  return {
+    'channelOutputs': [buildFppUniverseOutput(plan), ...outs],
+  };
+}
+
+/// An FPP playlist that plays sequence [fseq] ([seconds] long).
+Map<String, dynamic> buildFppPlaylist(String name, String fseq, int seconds) =>
+    {
+      'name': name,
+      'desc': 'SB Show Builder',
+      'repeat': 0,
+      'loopCount': 0,
+      'random': 0,
+      'leadIn': <Object>[],
+      'mainPlaylist': [
+        {
+          'type': 'sequence',
+          'enabled': 1,
+          'playOnce': 0,
+          'sequenceName': fseq,
+          'duration': seconds,
+        },
+      ],
+      'leadOut': <Object>[],
+      'playlistInfo': {'total_duration': seconds, 'total_items': 1},
+    };
+
+/// FPP's schedule (/api/schedule) with [schedule]'s entry for [playlist]
+/// replacing any earlier entries for it; the user's other entries are kept.
+/// Off ("loop forever") is an every-day, all-day entry, so the show also
+/// comes back after a reboot.
+List<Object?> mergeFppSchedule(
+  Object? current,
+  String playlist,
+  ShowSchedule schedule,
+) => [
+  if (current is List)
+    for (final e in current)
+      if (!(e is Map && e['playlist'] == playlist)) e,
+  schedule.fppEntry(playlist),
+];

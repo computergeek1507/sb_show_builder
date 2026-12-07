@@ -156,3 +156,14 @@ Future<Uint8List> videoToPngStream(
   }
   return out.takeBytes();
 }
+
+/// Opens [url] in the default browser.
+Future<void> openUrl(String url) async {
+  if (Platform.isWindows) {
+    await Process.start('rundll32', ['url.dll,FileProtocolHandler', url]);
+  } else if (Platform.isMacOS) {
+    await Process.start('open', [url]);
+  } else {
+    await Process.start('xdg-open', [url]);
+  }
+}

@@ -7,6 +7,7 @@ import '../core/show.dart';
 import 'color_dialog.dart';
 import 'model_actions.dart';
 import 'media_section.dart';
+import 'state_editor.dart';
 
 /// Properties of the selected model: wiring to the controller and its effect.
 class ModelPanel extends StatelessWidget {
@@ -139,7 +140,7 @@ class ModelPanel extends StatelessWidget {
         _AddressInfo(
           cp: state.plan.of(ctl),
           model: m,
-          player: state.show.settings.target == ExportTarget.player,
+          player: state.show.settings.target.streams,
         ),
         const SizedBox(height: 8),
         Row(
@@ -205,6 +206,8 @@ class ModelPanel extends StatelessWidget {
         ] else ...[
           if (isState) _StateSection(model: m, edit: edit),
           if (isText) _TextSection(effect: e, edit: edit),
+          if (info.id == 'singleStrand')
+            _SingleStrandSection(effect: e, edit: edit),
           const SizedBox(height: 4),
           Row(
             children: [
@@ -659,20 +662,48 @@ class _StateSection extends StatelessWidget {
   final LayoutModel model;
   final void Function(VoidCallback) edit;
 
+  Future<void> _editStates(BuildContext context) async {
+    final renamed = <String, String>{};
+    final defs = await showStateEditor(context, model, renamed: renamed);
+    if (defs == null) return;
+    final e = model.effect;
+    edit(() {
+      model.states = defs;
+      e.stateDef = renamed[e.stateDef] ?? e.stateDef;
+      e.stateBase = renamed[e.stateBase] ?? e.stateBase;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final e = model.effect;
     final def = stateDefOf(model.states, e);
+    final editButton = Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        key: const ValueKey('editStates'),
+        icon: const Icon(Icons.edit_outlined, size: 18),
+        label: Text(def == null ? 'Add states…' : 'Edit states…'),
+        onPressed: () => _editStates(context),
+      ),
+    );
     if (def == null) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Text(
-          'This model has no states. Import its .xmodel with state '
-          'definitions (set up in xLights under its States).',
-          style: TextStyle(
-            fontSize: 12,
-            color: Theme.of(context).colorScheme.error,
-          ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'This model has no states. Add them here, or import its '
+              '.xmodel with state definitions (set up in xLights under its '
+              'States).',
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(context).colorScheme.error,
+              ),
+            ),
+            editButton,
+          ],
         ),
       );
     }
@@ -691,7 +722,13 @@ class _StateSection extends StatelessWidget {
             items: {for (final d in model.states) d.name: d.name},
             onChanged: (v) => edit(() {
               e.stateDef = v;
-              e.stateName = '';
+              // Keep All or Cycle, or the same state name if the new
+              // definition has one.
+              final next = model.states.where((d) => d.name == v).firstOrNull;
+              if (e.stateName != stateCycle &&
+                  !(next?.names.contains(e.stateName) ?? false)) {
+                e.stateName = '';
+              }
             }),
           ),
           const SizedBox(height: 8),
@@ -713,11 +750,16 @@ class _StateSection extends StatelessWidget {
           const SizedBox(height: 8),
           _Drop<String>(
             label: 'Draw over',
-            value: model.states.any((d) => d.name == e.stateBase && d != def)
+            value:
+                e.stateBase == stateNoBase ||
+                    model.states.any((d) => d.name == e.stateBase && d != def)
                 ? e.stateBase
                 : '',
             items: {
-              '': 'Nothing (rest of the model off)',
+              '':
+                  'Automatic '
+                  '(${stateBaseOf(model.states, e.copy()..stateBase = '')?.name ?? 'nothing'})',
+              stateNoBase: 'Nothing (rest of the model off)',
               for (final d in model.states)
                 if (d != def) d.name: '${d.name} (all states)',
             },
@@ -746,7 +788,7 @@ class _StateSection extends StatelessWidget {
               style: TextStyle(fontSize: 12),
             ),
           ),
-        const SizedBox(height: 4),
+        editButton,
       ],
     );
   }
@@ -813,6 +855,86 @@ class _TextSection extends StatelessWidget {
           onChanged: (v) => edit(() => e.textY = v),
         ),
         const SizedBox(height: 4),
+      ],
+    );
+  }
+}
+
+/// xLights Single Strand settings: Chase (type, count, size, fade) or Skips
+/// (band and skip sizes).
+class _SingleStrandSection extends StatelessWidget {
+  const _SingleStrandSection({required this.effect, required this.edit});
+  final EffectSettings effect;
+  final void Function(VoidCallback) edit;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = effect;
+    final chase = e.ssMode != 'skips';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 4),
+        _Drop<String>(
+          label: 'Mode',
+          value: chase ? 'chase' : 'skips',
+          items: const {'chase': 'Chase', 'skips': 'Skips'},
+          onChanged: (v) => edit(() => e.ssMode = v),
+        ),
+        const SizedBox(height: 8),
+        if (chase) ...[
+          _Drop<String>(
+            label: 'Chase type',
+            value: e.chaseType,
+            items: chaseTypes,
+            onChanged: (v) => edit(() => e.chaseType = v),
+          ),
+          _Slider(
+            label: 'Chases',
+            value: e.chases,
+            min: 1,
+            max: 20,
+            onChanged: (v) => edit(() => e.chases = v),
+          ),
+          _Slider(
+            label: 'Chase size',
+            value: e.chaseSize,
+            min: 1,
+            max: 100,
+            suffix: '%',
+            onChanged: (v) => edit(() => e.chaseSize = v),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text('Fade the tail (3D fade)'),
+            value: e.chaseFade,
+            onChanged: (v) => edit(() => e.chaseFade = v),
+          ),
+        ] else ...[
+          _Slider(
+            label: 'Band size',
+            value: e.band,
+            min: 1,
+            max: 50,
+            onChanged: (v) => edit(() => e.band = v),
+          ),
+          _Slider(
+            label: 'Skip size',
+            value: e.skip,
+            min: 0,
+            max: 50,
+            onChanged: (v) => edit(() => e.skip = v),
+          ),
+        ],
+        Text(
+          chase
+              ? 'Speed sets how fast the chases go round. Color 1 (or the '
+                    'palette, across each chase) over Color 2.'
+              : 'Bands alternate Colors 1 and 3 over Color 2, moving one '
+                    'pixel per beat at the speed setting.',
+          style: const TextStyle(fontSize: 12),
+        ),
       ],
     );
   }

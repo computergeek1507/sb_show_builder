@@ -104,9 +104,15 @@ class _DiscoverDialogState extends State<_DiscoverDialog> {
       _error = null;
     });
     try {
+      // Also ask the devices the show already knows, directly.
+      final s = widget.state.show;
+      final known = [
+        for (final c in s.controllers) c.ip,
+        s.settings.playerIp,
+      ].where((ip) => ip.trim().isNotEmpty).toList();
       final results = await Future.wait([
-        discoverDevices(),
-        discoverFppDevices(),
+        discoverDevices(also: known),
+        discoverFppDevices(also: known),
       ]);
       if (mounted) setState(() => _found = [for (final r in results) ...r]);
     } catch (e) {
@@ -203,18 +209,27 @@ class _DiscoverDialogState extends State<_DiscoverDialog> {
 
     String status;
     Widget action;
-    if (d.kind == DeviceKind.sbPlayer) {
+    if (d.kind == DeviceKind.sbPlayer || d.kind == DeviceKind.fpp) {
+      final what = d.kind == DeviceKind.fpp ? 'FPP' : 'SB Player';
       final mine = isShowPlayer(show, d);
       final moved = mine && show.settings.playerIp != d.ip;
       status = !mine
           ? ''
           : moved
-          ? "This show's SB Player — its IP was ${show.settings.playerIp}"
-          : "This show's SB Player";
+          ? "This show's $what — its IP was ${show.settings.playerIp}"
+          : "This show's $what";
       action = !mine || moved
           ? OutlinedButton(
-              onPressed: () => _apply(() => assignPlayer(show, d)),
-              child: Text(moved ? 'Update IP' : 'Use as SB Player'),
+              onPressed: () => _apply(() {
+                assignPlayer(show, d);
+                // Using an FPP as the player picks the FPP target.
+                if (d.kind == DeviceKind.fpp) {
+                  show.settings.target = ExportTarget.fpp;
+                } else if (show.settings.target == ExportTarget.fpp) {
+                  show.settings.target = ExportTarget.player;
+                }
+              }),
+              child: Text(moved ? 'Update IP' : 'Use as $what'),
             )
           : const Icon(Icons.check_circle, color: Colors.green);
     } else {
@@ -238,7 +253,7 @@ class _DiscoverDialogState extends State<_DiscoverDialog> {
     return Row(
       children: [
         Icon(
-          d.kind == DeviceKind.sbPlayer
+          d.kind == DeviceKind.sbPlayer || d.kind == DeviceKind.fpp
               ? Icons.play_circle_outline
               : Icons.developer_board,
         ),
