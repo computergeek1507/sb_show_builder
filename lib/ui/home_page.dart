@@ -242,6 +242,11 @@ class _HomePageState extends State<HomePage> {
             const JsonEncoder.withIndent('  ')
                 .convert(buildFppPlaylist(name, '$name.fseq', st.seconds)),
           ),
+          if (!st.schedule.enabled)
+            'fpp/commandPresets.json': text(
+              const JsonEncoder.withIndent('  ')
+                  .convert(mergeFppStartupEffect(null, name)),
+            ),
         },
         'sequences/$name.fseq': fseq,
         '$name.sbshow': text(state.show.toProjectJson()),
@@ -290,20 +295,23 @@ class _HomePageState extends State<HomePage> {
     if (st.target == ExportTarget.fpp) {
       final paths = controllerConfigPaths(plan);
       final sheets = setupSheetPaths(plan);
+      final loop = !st.schedule.enabled;
       return '$where\n\n'
           '  sequences/${st.fileName}.fseq  (${st.frames} frames, ${plan.channels} channels, $mb MB)\n'
           '  fpp/universeOutputs.json  (its E1.31/DDP outputs, one per controller)\n'
           '  fpp/${st.fileName}.playlist.json  (the playlist)\n'
+          '${loop ? '  fpp/commandPresets.json  (FPPD_STARTED: loops the sequence as an effect from start-up)\n' : ''}'
           '${paths.values.map((p) => '  $p\n').join()}'
           '${sheets.values.map((p) => '  $p  (settings to enter by hand)\n').join()}'
           '  ${st.fileName}.sbshow  (this project, so you can reopen it later)\n\n'
           '"Upload to devices…" sets up the controllers it can, then sends FPP the '
-          'sequence, replaces its E1.31/DDP outputs with these controllers, saves '
-          'playlist "${st.fileName}", '
-          "${st.schedule.enabled ? "schedules it (${st.schedule.summary}, in FPP's own time zone)" : 'schedules it all day and starts it'}, "
-          'and restarts fppd. Other schedule entries are kept.\n\n'
+          'sequence, saves playlist "${st.fileName}", '
+          '${loop ? 'adds an FPPD_STARTED command preset that loops it as an effect whenever fppd starts (and takes this show off its scheduler)' : "schedules it (${st.schedule.summary}, in FPP's own time zone) and removes the loop-at-start-up preset"}, '
+          'replaces its E1.31/DDP outputs with these controllers, and restarts '
+          'fppd. Other schedule entries and command presets are kept.\n\n'
           "By hand: upload the FSEQ in FPP's File Manager, enter the outputs under "
-          'Input/Output Setup > Channel Outputs, and make a playlist.'
+          'Input/Output Setup > Channel Outputs, and '
+          '${loop ? 'add a Command Preset named FPPD_STARTED running "FSEQ Effect Start" with ${st.fileName}, Loop on.' : 'schedule the playlist.'}'
           '${_warningsText(plan)}';
     }
     if (st.target == ExportTarget.falcon) {

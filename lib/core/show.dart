@@ -1132,13 +1132,57 @@ Map<String, dynamic> buildFppPlaylist(String name, String fseq, int seconds) =>
 /// replacing any earlier entries for it; the user's other entries are kept.
 /// Off ("loop forever") is an every-day, all-day entry, so the show also
 /// comes back after a reboot.
+/// The FPP command preset fppd runs when it starts (fppd.cpp).
+const fppStartedPreset = 'FPPD_STARTED';
+
+/// FPP's command presets file (config/commandPresets.json) [current] with
+/// this app's start-up entry replaced by one that loops [fseqName] (without
+/// .fseq) as an effect from the moment fppd starts, or removed when it is
+/// null. Ours are marked "sbShowBuilder"; the user's own presets, and other
+/// commands under FPPD_STARTED, are kept.
+Map<String, dynamic> mergeFppStartupEffect(Object? current, String? fseqName) {
+  final out = current is Map
+      ? Map<String, dynamic>.from(current)
+      : <String, dynamic>{};
+  final commands = out['commands'] is List
+      ? List<Object?>.from(out['commands'] as List)
+      : <Object?>[];
+  commands.removeWhere(
+    (c) =>
+        c is Map &&
+        (c['sbShowBuilder'] == true ||
+            (c['name'] == fppStartedPreset &&
+                c['command'] == 'FSEQ Effect Start' &&
+                c['args'] is List &&
+                (c['args'] as List).isNotEmpty &&
+                (c['args'] as List).first == fseqName)),
+  );
+  if (fseqName != null) {
+    commands.add({
+      'name': fppStartedPreset,
+      'command': 'FSEQ Effect Start',
+      // FSEQ name, loop, background (keeps going under a playlist), if not
+      // running, restart if running.
+      'args': [fseqName, 'true', 'true', 'true', 'false'],
+      'multisyncCommand': false,
+      'multisyncHosts': '',
+      'presetSlot': 0,
+      'sbShowBuilder': true,
+    });
+  }
+  out['commands'] = commands;
+  return out;
+}
+
+/// FPP's schedule [current] with this show's entries replaced by one for
+/// [schedule], or removed when it is null.
 List<Object?> mergeFppSchedule(
   Object? current,
   String playlist,
-  ShowSchedule schedule,
+  ShowSchedule? schedule,
 ) => [
   if (current is List)
     for (final e in current)
       if (!(e is Map && e['playlist'] == playlist)) e,
-  schedule.fppEntry(playlist),
+  ?schedule?.fppEntry(playlist),
 ];

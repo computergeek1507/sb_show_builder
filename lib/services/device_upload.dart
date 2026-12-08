@@ -845,7 +845,9 @@ class FppDevice extends HttpDevice {
 
   /// Puts [schedule]'s entry for [playlist] in FPP's schedule (keeping the
   /// other entries) and has the scheduler reload it.
-  Future<void> setSchedule(String playlist, ShowSchedule schedule) async {
+  /// Replaces this show's schedule entries with one for [schedule], or
+  /// removes them when it is null.
+  Future<void> setSchedule(String playlist, ShowSchedule? schedule) async {
     final current = await getJson('/api/schedule');
     await sendJson(
       'POST',
@@ -855,6 +857,29 @@ class FppDevice extends HttpDevice {
   }
 
   Future<void> stopPlaylists() => postNoBody('/api/playlists/stop');
+
+  /// Makes fppd loop sequence [fseqName] (without .fseq) as an effect from
+  /// start-up, through an FPPD_STARTED command preset; null removes it.
+  /// FPP reloads the presets file as soon as it changes.
+  Future<void> setStartupEffect(String? fseqName) async {
+    const path = '/api/configfile/commandPresets.json';
+    final http.Response r;
+    try {
+      r = await client.get(url(path)).timeout(timeout);
+    } catch (e) {
+      _fail('GET $path', e);
+    }
+    // Only a missing file starts empty: anything else unreadable stops here
+    // rather than overwrite the user's presets.
+    final current = r.statusCode == 404 ? null : _decode('GET $path', r);
+    if (current != null && current is! Map) {
+      throw UploadException(
+        '$ip: commandPresets.json is not what FPP normally writes; '
+        'left it alone.',
+      );
+    }
+    await sendJson('POST', path, mergeFppStartupEffect(current, fseqName));
+  }
 
   /// Restarts fppd so the new outputs apply (as xLights does), then waits
   /// for it to answer again.

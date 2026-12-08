@@ -143,6 +143,7 @@ class _UploadDialogState extends State<_UploadDialog> {
       }
       _log(s, 'Stopping what it plays…');
       await d.stopPlaylists();
+      final loop = !st.schedule.enabled;
       final bytes = widget.files['sequences/$name.fseq']!;
       _log(
         s,
@@ -166,25 +167,40 @@ class _UploadDialogState extends State<_UploadDialog> {
         name,
         buildFppPlaylist(name, '$name.fseq', st.seconds),
       );
+      if (loop) {
+        _log(
+          s,
+          'Adding an FPPD_STARTED command preset that loops $name.fseq as an '
+          'effect whenever fppd starts…',
+        );
+        await d.setStartupEffect(name);
+        _log(s, 'Taking this show off its scheduler…');
+        await d.setSchedule(name, null);
+      } else {
+        _log(s, 'Removing the loop-at-start-up preset, if there is one…');
+        await d.setStartupEffect(null);
+        _log(
+          s,
+          "Scheduling it: ${st.schedule.summary} (in FPP's own time zone)…",
+        );
+        await d.setSchedule(name, st.schedule);
+      }
       _log(
         s,
-        st.schedule.enabled
-            ? "Scheduling it: ${st.schedule.summary} (in FPP's own time zone)…"
-            : 'Scheduling it all day, every day…',
+        loop
+            ? 'Restarting fppd so the outputs apply and the show starts…'
+            : 'Restarting fppd so the outputs apply…',
       );
-      await d.setSchedule(name, st.schedule);
-      _log(s, 'Restarting fppd so the outputs apply…');
       await d.restartFppd();
-      if (!st.schedule.enabled) {
-        _log(s, 'Starting the playlist…');
-        await d.startPlaylist(name);
-      }
       _end(
         s,
         _Status.ok,
-        st.schedule.enabled
-            ? 'Its scheduler plays the show ${st.schedule.summary}.'
-            : 'It plays the show in a loop.',
+        loop
+            ? 'It loops the show as an effect from start-up, also after a '
+                  'reboot. Stop it on its Effects page; remove the '
+                  'FPPD_STARTED preset (Content Setup > Command Presets) to '
+                  'stop it for good.'
+            : 'Its scheduler plays the show ${st.schedule.summary}.',
       );
     } catch (e) {
       _end(s, _Status.failed, '$e');

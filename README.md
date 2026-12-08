@@ -232,16 +232,20 @@ xLights' FPP Connect does:
   (`/api/channel/output/universeOutputs`; DDP uses "keep channel numbers"),
   other kinds of channel output are kept;
 - a playlist named after the show is saved (`/api/playlist/<name>`);
-- the schedule gets one entry for that playlist (the show's window in FPP's
-  own time zone, or all day every day for "loop forever"); its other entries
-  are kept;
-- fppd restarts so the outputs apply, and with no schedule the playlist
-  starts straight away.
+- with a schedule, the schedule gets one entry for that playlist (the show's
+  window in FPP's own time zone); its other entries are kept;
+- for "loop forever", an `FPPD_STARTED` command preset runs **FSEQ Effect
+  Start** on the sequence (loop on), so fppd loops it as an effect every time
+  it starts, with no scheduler involved. The show is taken off the schedule,
+  and the preset is removed again when the show gets a schedule. Other
+  command presets are kept;
+- fppd restarts so the outputs apply (and a looping show starts).
 
 FPP must be in player mode. Enter its IP in **Controllers…**, or use
 **Discover**, which finds FPP too (FPP's own discovery ping) and offers **Use
-as FPP**. The export folder or ZIP also holds `fpp/universeOutputs.json` and
-the playlist, for setting it up by hand.
+as FPP**. The export folder or ZIP also holds `fpp/universeOutputs.json`,
+the playlist and, for "loop forever", `fpp/commandPresets.json`, for setting
+it up by hand.
 
 With **Card for SB Pixel 16** it sends the sequence and `config.json` to the
 controller's SD card instead, saves the config and reboots it. Any other

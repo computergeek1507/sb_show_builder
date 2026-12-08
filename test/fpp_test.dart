@@ -192,4 +192,85 @@ void main() {
     expect((pl['mainPlaylist'] as List).single['sequenceName'], 'show.fseq');
     expect(posts['/api/schedule'], hasLength(2));
   });
+
+  test('loop mode takes the show off the schedule', () {
+    final merged = mergeFppSchedule(
+      [
+        {'playlist': 'show'},
+        {'playlist': 'other'},
+      ],
+      'show',
+      null,
+    );
+    expect(merged, [
+      {'playlist': 'other'},
+    ]);
+  });
+
+  test('start-up preset loops the sequence; the user\'s presets stay', () {
+    final user = {
+      'name': 'FPPD_STARTED',
+      'command': 'Volume Set',
+      'args': ['70'],
+    };
+    final other = {'name': 'Lights off', 'command': 'Stop Effects'};
+    final old = {
+      'name': 'FPPD_STARTED',
+      'command': 'FSEQ Effect Start',
+      'args': ['old show', 'true', 'true', 'true', 'false'],
+      'sbShowBuilder': true,
+    };
+    final merged = mergeFppStartupEffect({
+      'commands': [user, other, old],
+    }, 'show');
+    final cmds = merged['commands'] as List;
+    expect(cmds, hasLength(3));
+    expect(cmds.take(2), [user, other]);
+    final ours = cmds.last as Map;
+    expect(ours['name'], fppStartedPreset);
+    expect(ours['command'], 'FSEQ Effect Start');
+    expect(ours['args'], ['show', 'true', 'true', 'true', 'false']);
+    expect(ours['presetSlot'], 0);
+
+    // Scheduled again: ours is removed, theirs kept.
+    expect(mergeFppStartupEffect(merged, null)['commands'], [user, other]);
+    // No file yet.
+    expect(
+      (mergeFppStartupEffect(null, 'show')['commands'] as List).single,
+      isA<Map>(),
+    );
+  });
+
+  test('start-up preset: reads, merges and saves the presets file', () async {
+    Object? saved;
+    var status = 200;
+    final client = MockClient((r) async {
+      expect(r.url.path, '/api/configfile/commandPresets.json');
+      if (r.method == 'GET') {
+        return http.Response(
+          status == 200
+              ? jsonEncode({
+                  'commands': [
+                    {'name': 'Mine', 'command': 'Stop Effects'},
+                  ],
+                })
+              : 'not found',
+          status,
+        );
+      }
+      saved = jsonDecode(r.body);
+      return http.Response('{"Status":"OK"}', 200);
+    });
+    final d = FppDevice('10.0.0.50', client: client);
+    await d.setStartupEffect('show');
+    expect(((saved as Map)['commands'] as List).length, 2);
+    status = 404;
+    await d.setStartupEffect('show');
+    expect(((saved as Map)['commands'] as List).length, 1);
+    // Any other failure leaves the file alone.
+    status = 500;
+    saved = null;
+    await expectLater(d.setStartupEffect('show'), throwsA(isA<Exception>()));
+    expect(saved, isNull);
+  });
 }
