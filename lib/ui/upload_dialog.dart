@@ -261,12 +261,19 @@ class _UploadDialogState extends State<_UploadDialog> {
         setState(() => _progress = null);
         _log(s, 'Setting standalone player mode and pixel ports…');
         await d.configure(cp, (l) => _log(s, l), standalone: true);
+        _log(
+          s,
+          st.schedule.enabled
+              ? 'Building playlist "$name" and scheduling it…'
+              : 'Building playlist "$name" and setting it to loop…',
+        );
+        await d.setPlayback(name, '$name.fseq', st.schedule);
         _end(
           s,
           _Status.ok,
-          'It loops the sequence standalone. Other .fseq files already on it '
-          'still play in turn; remove them on its own web page if you don\'t '
-          'want that.',
+          st.schedule.enabled
+              ? 'Its scheduler plays "$name" ${st.schedule.summary}.'
+              : 'It loops playlist "$name" (just this sequence) forever.',
         );
       } catch (e) {
         _end(s, _Status.failed, '$e');

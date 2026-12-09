@@ -20,6 +20,20 @@ const tzPresets = <(String, String)>[
 
 const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+/// One Falcon V4/V5 schedule entry, as its /api speaks it: [playlist] is a
+/// file name (with ".plst"); dates are "YYYY-MM-DD", times "HH:MM";
+/// [daysMask] bit 0 = Sunday ... bit 6 = Saturday (127 = every day).
+typedef FalconScheduleEntry = ({
+  String playlist,
+  String startDate,
+  String endDate,
+  String startTime,
+  String endTime,
+  bool repeat,
+  int priority,
+  int daysMask,
+});
+
 /// "17:05" for 17 * 60 + 5.
 String hhmm(int minutes) =>
     '${(minutes ~/ 60 % 24).toString().padLeft(2, '0')}:'
@@ -173,5 +187,23 @@ class ShowSchedule {
       'endDate': '2099-12-31',
       'stopType': 0,
     };
+  }
+
+  /// One Falcon V4/V5 schedule entry (Player > Schedules) playing
+  /// [playlistFile] (with ".plst") in this window, repeating, every day this
+  /// schedule covers (all day every day if off - though a Falcon is normally
+  /// looped with FalconV4Device.setContinuousPlaylist instead when off).
+  FalconScheduleEntry falconEntry(String playlistFile) {
+    final all = !enabled || allDay;
+    return (
+      playlist: playlistFile,
+      startDate: '2020-01-01',
+      endDate: '2099-12-31',
+      startTime: all ? '00:00' : hhmm(start),
+      endTime: all ? '23:59' : hhmm(end),
+      repeat: true,
+      priority: 5,
+      daysMask: enabled ? days : 0x7F,
+    );
   }
 }

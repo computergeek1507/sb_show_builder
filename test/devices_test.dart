@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:sb_show_builder/core/controllers.dart';
+import 'package:sb_show_builder/core/schedule.dart';
 import 'package:sb_show_builder/core/setup_sheet.dart';
 import 'package:sb_show_builder/core/show.dart';
 import 'package:sb_show_builder/models/wired_model.dart';
@@ -383,6 +384,12 @@ void main() {
       expect(strs[0], containsPair('b', 30));
       expect(strs[5], containsPair('n', 0), reason: 'unused port');
       expect(strs[5], containsPair('nm', 'Port 6'));
+      expect(
+        strs[0],
+        containsPair('nm', 'C-st1'),
+        reason: 'C spans 2 ports, so each gets a string index',
+      );
+      expect(strs[1], containsPair('nm', 'C-st2'));
 
       // E1.31 controller in universe addressing mode.
       final show = mixedShow();
@@ -395,6 +402,31 @@ void main() {
       expect(u[1], containsPair('u', 4 + 2400 ~/ 510)); // ch 2401
       expect(u[1], containsPair('sc', 2400 % 510));
       expect(u[0], containsPair('l', 14), reason: 'WS2811 default');
+    });
+
+    test('string names truncate a multi-port model to 20 chars', () {
+      final r = Controller(
+        name: 'Roof',
+        ip: '10.0.0.2',
+        modelId: 'falcon_f16v4',
+      );
+      final show = Show(
+        controllers: [r],
+        settings: ShowSettings(target: ExportTarget.falcon),
+        models: [
+          on(
+            r,
+            strip(200, 'This Name Is Way Too Long For A Falcon String'),
+            port: 1,
+            ports: 2,
+            px: 100,
+          ),
+        ],
+      );
+      final cp = planPorts(show).controllers[0];
+      final strs = falconV4Strings(cp, 0, const []);
+      expect(strs[0], containsPair('nm', 'This Name Is Way Too-st1'));
+      expect(strs[1], containsPair('nm', 'This Name Is Way Too-st2'));
     });
 
     test('encodings match xLights', () {
@@ -410,7 +442,7 @@ void main() {
       final sent = <Map<String, dynamic>>[];
       var status = {'B': 0, 'O': 2, 'ps': 0, 'A': 0};
       final client = MockClient((req) async {
-        expect(req.method, 'PUT');
+        expect(req.method, 'POST');
         expect(req.url.path, '/api');
         final body = jsonDecode(req.body) as Map<String, dynamic>;
         sent.add(body);
@@ -448,6 +480,236 @@ void main() {
       expect(sps[3]['E'], 16);
       expect((sps[0]['P'] as Map)['B'], 255, reason: 'board mode unchanged');
     });
+
+    test(
+      'ensurePlaylist creates when missing and saves one song step',
+      () async {
+        final sent = <Map<String, dynamic>>[];
+        final client = MockClient((req) async {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          sent.add(body);
+          final reply = <String, dynamic>{
+            'R': 200,
+            'T': body['T'],
+            'M': body['M'],
+            'F': 1,
+            'B': 0,
+            'P': {},
+          };
+          if (body['M'] == 'PS') reply['P'] = {'A': <String>[]};
+          return http.Response(jsonEncode(reply), 200);
+        });
+        final d = FalconV4Device('10.0.0.2', client: client);
+        final file = await d.ensurePlaylist('Main Show', 'Main Show.fseq');
+        expect(file, 'Main Show.plst');
+        expect(sent.where((b) => b['M'] == 'AP'), hasLength(1));
+        expect(sent.firstWhere((b) => b['M'] == 'AP')['P'], {
+          'PL': 'Main Show',
+        });
+        final save = sent.firstWhere((b) => b['M'] == 'PL' && b['T'] == 'S');
+        expect(save['P'], {
+          'PL': 'Main Show.plst',
+          'FS': 0,
+          'LS': 0,
+          'A': [
+            {'F': 'Main Show.fseq', 'A': '', 'P': 0},
+          ],
+        });
+      },
+    );
+
+    test('ensurePlaylist skips Add when the playlist already exists', () async {
+      final sent = <Map<String, dynamic>>[];
+      final client = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        sent.add(body);
+        final reply = <String, dynamic>{
+          'R': 200,
+          'T': body['T'],
+          'M': body['M'],
+          'F': 1,
+          'B': 0,
+          'P': {},
+        };
+        if (body['M'] == 'PS') {
+          reply['P'] = {
+            'A': ['Main Show.plst'],
+          };
+        }
+        return http.Response(jsonEncode(reply), 200);
+      });
+      await FalconV4Device(
+        '10.0.0.2',
+        client: client,
+      ).ensurePlaylist('Main Show', 'Main Show.fseq');
+      expect(sent.where((b) => b['M'] == 'AP'), isEmpty);
+    });
+
+    test('setContinuousPlaylist sends CP', () async {
+      Map<String, dynamic>? sent;
+      final client = MockClient((req) async {
+        sent = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({'R': 200, 'T': 'S', 'M': 'CP', 'F': 1, 'B': 0, 'P': {}}),
+          200,
+        );
+      });
+      await FalconV4Device(
+        '10.0.0.2',
+        client: client,
+      ).setContinuousPlaylist('Main Show.plst');
+      expect(sent!['P'], {'CP': 'Main Show.plst'});
+    });
+
+    test(
+      'schedules parses entries and setSchedules round-trips them',
+      () async {
+        final sent = <Map<String, dynamic>>[];
+        final client = MockClient((req) async {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          sent.add(body);
+          final reply = <String, dynamic>{
+            'R': 200,
+            'T': body['T'],
+            'M': body['M'],
+            'F': 1,
+            'B': 0,
+            'P': {},
+          };
+          if (body['M'] == 'SC' && body['T'] == 'Q') {
+            reply['P'] = {
+              'A': [
+                {
+                  'PL': 'Main Show.plst',
+                  'SD': '2020-01-01',
+                  'ED': '2099-12-31',
+                  'ST': '17:00:00',
+                  'ET': '22:00:00',
+                  'R': 1,
+                  'P': 5,
+                  'WD': 62,
+                },
+              ],
+            };
+          }
+          return http.Response(jsonEncode(reply), 200);
+        });
+        final d = FalconV4Device('10.0.0.2', client: client);
+        final list = await d.schedules();
+        expect(list, hasLength(1));
+        expect(list.single.startTime, '17:00');
+        expect(list.single.endTime, '22:00');
+        expect(list.single.daysMask, 62);
+        expect(list.single.repeat, isTrue);
+
+        await d.setSchedules(list);
+        final save = sent.firstWhere((b) => b['M'] == 'SC' && b['T'] == 'S');
+        expect(save['P'], {
+          'A': [
+            {
+              'PL': 'Main Show.plst',
+              'SD': '2020-01-01',
+              'ED': '2099-12-31',
+              'ST': '17:00',
+              'ET': '22:00',
+              'R': 1,
+              'P': 5,
+              'WD': 62,
+            },
+          ],
+        });
+      },
+    );
+
+    test('setPlayback loops when the schedule is off', () async {
+      final sent = <Map<String, dynamic>>[];
+      final client = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        sent.add(body);
+        final reply = <String, dynamic>{
+          'R': 200,
+          'T': body['T'],
+          'M': body['M'],
+          'F': 1,
+          'B': 0,
+          'P': {},
+        };
+        if (body['M'] == 'PS') {
+          reply['P'] = {
+            'A': ['Main Show.plst'],
+          };
+        }
+        if (body['M'] == 'SC' && body['T'] == 'Q') reply['P'] = {'A': []};
+        return http.Response(jsonEncode(reply), 200);
+      });
+      await FalconV4Device('10.0.0.2', client: client).setPlayback(
+        'Main Show',
+        'Main Show.fseq',
+        ShowSchedule(enabled: false),
+      );
+      expect(
+        sent.any((b) => b['M'] == 'CP' && b['P']['CP'] == 'Main Show.plst'),
+        isTrue,
+      );
+      expect(
+        sent.any((b) => b['M'] == 'SC' && b['T'] == 'S'),
+        isFalse,
+        reason: 'nothing to clear',
+      );
+    });
+
+    test(
+      'setPlayback schedules and clears a matching continuous playlist',
+      () async {
+        final sent = <Map<String, dynamic>>[];
+        final client = MockClient((req) async {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          sent.add(body);
+          final reply = <String, dynamic>{
+            'R': 200,
+            'T': body['T'],
+            'M': body['M'],
+            'F': 1,
+            'B': 0,
+            'P': {},
+          };
+          if (body['M'] == 'PS') {
+            reply['P'] = {
+              'A': ['Main Show.plst'],
+            };
+          }
+          if (body['M'] == 'SC' && body['T'] == 'Q') reply['P'] = {'A': []};
+          if (body['M'] == 'ST') reply['P'] = {'CP': 'Main Show.plst'};
+          return http.Response(jsonEncode(reply), 200);
+        });
+        final schedule = ShowSchedule(
+          enabled: true,
+          start: 17 * 60,
+          end: 22 * 60,
+          days: 0x3E,
+        );
+        await FalconV4Device(
+          '10.0.0.2',
+          client: client,
+        ).setPlayback('Main Show', 'Main Show.fseq', schedule);
+        expect(
+          sent.any((b) => b['M'] == 'CP' && b['P']['CP'] == ''),
+          isTrue,
+          reason: 'clears continuous since it pointed at this playlist',
+        );
+        final save = sent.firstWhere((b) => b['M'] == 'SC' && b['T'] == 'S');
+        expect((save['P']['A'] as List).single, {
+          'PL': 'Main Show.plst',
+          'SD': '2020-01-01',
+          'ED': '2099-12-31',
+          'ST': '17:00',
+          'ET': '22:00',
+          'R': 1,
+          'P': 5,
+          'WD': 0x3E,
+        });
+      },
+    );
   });
 
   group('Genius', () {

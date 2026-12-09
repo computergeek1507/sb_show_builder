@@ -208,6 +208,13 @@ List<Map<String, dynamic>> falconV4Strings(
     return (0, channel - 1);
   }
 
+  // A model spanning several ports gets "Name-st1", "Name-st2"... (one per
+  // port, in port order); the name is truncated to 20 characters first.
+  String stringName(LayoutModel m, int index) {
+    final base = m.name.length > 20 ? m.name.substring(0, 20) : m.name;
+    return m.portCount > 1 ? '$base-st$index' : base;
+  }
+
   return [
     for (final s in cp.slots)
       () {
@@ -232,7 +239,9 @@ List<Map<String, dynamic>> falconV4Strings(
           'o': m == null ? 0 : falconColorOrder(colorOrders[s.colorOrder]),
           'b': falconBrightness(m == null ? 100 : s.brightness),
           'gp': 1,
-          'nm': m == null ? 'Port ${s.port}' : _ascii(m.name),
+          'nm': m == null
+              ? 'Port ${s.port}'
+              : _ascii(stringName(m, s.port - m.startPort + 1)),
           'bl': 0,
         };
       }(),
@@ -277,7 +286,11 @@ class FalconV4Device extends HttpDevice {
     int index = 0,
     Map<String, dynamic> params = const {},
   }) async {
-    final r = await sendJson('PUT', '/api', {
+    // POST, despite the device's menu being called "PUT /api" by some docs:
+    // xLights' own Falcon::PutURL (src-core/controllers/BaseController.cpp)
+    // calls CurlManager::doPost, and the controller's own web UI
+    // (js/cntrlr_38.js, doSendHTTP) opens a POST too. A PUT 404s.
+    final r = await sendJson('POST', '/api', {
       'T': type,
       'M': method,
       'B': batch,
@@ -286,7 +299,9 @@ class FalconV4Device extends HttpDevice {
       'P': params,
     });
     if (r is! Map || _int(r['R']) != 200) {
-      throw UploadException('$ip: Falcon refused $type/$method ($r).');
+      throw UploadException(
+        '$ip: Falcon refused $type/$method, sent ${jsonEncode(params)} ($r).',
+      );
     }
     return r.cast<String, dynamic>();
   }
@@ -343,6 +358,163 @@ class FalconV4Device extends HttpDevice {
       await Future<void>.delayed(const Duration(seconds: 1));
     }
     throw UploadException('$ip: the controller is still importing the file.');
+  }
+
+  /// Playlist filenames (with ".plst") already on the controller, following
+  /// playlists.html's own getPlaylists() (T=Q/M="PS").
+  Future<List<String>> playlists() async {
+    final out = <String>[];
+    for (var b = 0; b < 64; b++) {
+      final r = await call('Q', 'PS', batch: b);
+      final a = r['P'] is Map ? (r['P'] as Map)['A'] : null;
+      if (a is List) out.addAll(a.cast<String>());
+      if (_int(r['F']) == 1 || a is! List) break;
+    }
+    return out;
+  }
+
+  /// Creates playlist [name] (no ".plst"; the controller adds it), following
+  /// playlists.html's own doAddPlaylist() (T=S/M="AP").
+  Future<void> addPlaylist(String name) =>
+      call('S', 'AP', params: {'PL': name});
+
+  /// Replaces playlist [fileName] (with ".plst")'s steps with [steps] -
+  /// following playlists.html's own SavePlaylist() (T=S/M="PL"). Each step
+  /// plays `fseq` (its own `audio`, if any, is a separate WAV/MP3 already on
+  /// the controller) or, when `fseq` is empty, pauses `pauseSeconds`.
+  Future<void> savePlaylist(
+    String fileName,
+    List<({String fseq, String audio, int pauseSeconds})> steps, {
+    bool firstSongOnce = false,
+    bool lastSongOnce = false,
+  }) => call(
+    'S',
+    'PL',
+    expected: steps.length,
+    params: {
+      'PL': fileName,
+      'FS': firstSongOnce ? 1 : 0,
+      'LS': lastSongOnce ? 1 : 0,
+      'A': [
+        for (final s in steps) {'F': s.fseq, 'A': s.audio, 'P': s.pauseSeconds},
+      ],
+    },
+  );
+
+  /// Deletes playlist [fileName] (with ".plst"), following playlists.html's
+  /// own DeletePlaylist() (T=S/M="DP").
+  Future<void> deletePlaylist(String fileName) =>
+      call('S', 'DP', params: {'PL': fileName});
+
+  /// Sets the controller's Continuous Player (Player > Continuous) to loop
+  /// playlist [fileName] (with ".plst") forever, following continuous.html's
+  /// own code (T=S/M="CP").
+  Future<void> setContinuousPlaylist(String fileName) =>
+      call('S', 'CP', params: {'CP': fileName});
+
+  /// Makes playlist [playlistName] (".plst" appended here) hold just
+  /// [fseqFileName] as its only step, creating the playlist first if it
+  /// doesn't exist. Returns the playlist's file name (with ".plst"). Pair
+  /// with [setContinuousPlaylist] to loop it, or [setSchedules] to play it on
+  /// a schedule - the Falcon web UI's own standalone-play mechanism (Player >
+  /// Playlists, Player > Continuous, Player > Schedules; reverse-engineered
+  /// from their own /api calls rather than xLights', which uses neither),
+  /// distinct from - and more precise than - board mode 5's "loop whatever
+  /// .fseq files are on the card, in filename order" behaviour set by
+  /// [configure].
+  Future<String> ensurePlaylist(
+    String playlistName,
+    String fseqFileName,
+  ) async {
+    final fileName = '$playlistName.plst';
+    if (!(await playlists()).contains(fileName)) {
+      await addPlaylist(playlistName);
+    }
+    await savePlaylist(fileName, [
+      (fseq: fseqFileName, audio: '', pauseSeconds: 0),
+    ]);
+    return fileName;
+  }
+
+  /// Every schedule entry (Player > Schedules), following schedules.html's
+  /// own getSchedules() (T=Q/M="SC"). Times come back "HH:MM".
+  Future<List<FalconScheduleEntry>> schedules() async {
+    final out = <FalconScheduleEntry>[];
+    for (var b = 0; b < 64; b++) {
+      final r = await call('Q', 'SC', batch: b);
+      final a = r['P'] is Map ? (r['P'] as Map)['A'] : null;
+      if (a is List) {
+        out.addAll(
+          a.whereType<Map>().map(
+            (e) => (
+              playlist: '${e['PL']}',
+              startDate: '${e['SD']}',
+              endDate: '${e['ED']}',
+              startTime: '${e['ST']}'.substring(0, 5),
+              endTime: '${e['ET']}'.substring(0, 5),
+              repeat: _int(e['R']) == 1,
+              priority: _int(e['P']),
+              daysMask: _int(e['WD']),
+            ),
+          ),
+        );
+      }
+      if (_int(r['F']) == 1 || a is! List) break;
+    }
+    return out;
+  }
+
+  /// Replaces every schedule entry with [entries] (5 per /api call, as
+  /// schedules.html's own SavePlaylist-style batch sender does; T=S/M="SC").
+  Future<void> setSchedules(List<FalconScheduleEntry> entries) async {
+    const batchSize = 5;
+    for (var i = 0; i == 0 || i < entries.length; i += batchSize) {
+      await call(
+        'S',
+        'SC',
+        batch: i ~/ batchSize,
+        expected: entries.length,
+        index: i,
+        params: {
+          'A': [
+            for (final e in entries.skip(i).take(batchSize))
+              {
+                'PL': e.playlist,
+                'SD': e.startDate,
+                'ED': e.endDate,
+                'ST': e.startTime,
+                'ET': e.endTime,
+                'R': e.repeat ? 1 : 0,
+                'P': e.priority,
+                'WD': e.daysMask,
+              },
+          ],
+        },
+      );
+    }
+  }
+
+  /// Makes playlist [playlistName] hold just [fseqFileName] (see
+  /// [ensurePlaylist]), then either loops it forever ([schedule] null or
+  /// disabled - [setContinuousPlaylist], clearing any schedule entries for
+  /// it) or plays it on [schedule]'s window ([setSchedules], clearing the
+  /// continuous playlist if it was this one).
+  Future<void> setPlayback(
+    String playlistName,
+    String fseqFileName,
+    ShowSchedule? schedule,
+  ) async {
+    final fileName = await ensurePlaylist(playlistName, fseqFileName);
+    final existing = await schedules();
+    final others = existing.where((e) => e.playlist != fileName).toList();
+    if (schedule == null || !schedule.enabled) {
+      if (others.length != existing.length) await setSchedules(others);
+      await setContinuousPlaylist(fileName);
+    } else {
+      final st = await status();
+      if ('${st['CP']}' == fileName) await setContinuousPlaylist('');
+      await setSchedules([...others, schedule.falconEntry(fileName)]);
+    }
   }
 
   /// Sets up [cp]'s controller: its pixel ports, and either E1.31/DDP input
