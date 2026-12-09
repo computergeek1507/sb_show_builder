@@ -140,6 +140,14 @@ jobs:
           path: build/web
           name: github-pages-${{ github.run_attempt }}
 
+      # GitHub's artifact-listing API can lag a few seconds behind the
+      # upload finishing, which makes the next step fail with "No artifacts
+      # named ... were found" even though the artifact exists (seen twice:
+      # it listed 0-1 artifacts ~300ms after finalization). Give it a
+      # moment to catch up.
+      - name: Wait for the artifact to become listable
+        run: sleep 15
+
       - name: Deploy
         id: deploy
         uses: actions/deploy-pages@v4
