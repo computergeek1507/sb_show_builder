@@ -2,6 +2,13 @@
 
 [![Build](https://github.com/computergeek1507/sb_show_builder/actions/workflows/build.yml/badge.svg)](https://github.com/computergeek1507/sb_show_builder/actions/workflows/build.yml)
 
+- **Web app:** https://computergeek1507.github.io/sb_show_builder/
+- **Windows download:**
+  [`SBShowBuilder-windows.zip`](https://github.com/computergeek1507/sb_show_builder/releases/download/show-builder-latest/SBShowBuilder-windows.zip)
+  (latest build, from the
+  [`show-builder-latest`](https://github.com/computergeek1507/sb_show_builder/releases/tag/show-builder-latest)
+  pre-release)
+
 Builds a standalone, looping light show for the **SB Pixel 16** without xLights.
 Place props on a layout, wire them to ports, pick a WLED-style effect for each,
 and write an SD card. The controller plays it forever on power-up, with no
@@ -341,15 +348,13 @@ flutter test                  # SB_NETWORK=1 also runs the live vendor test
 
 `.github/workflows/build.yml` analyzes and tests the app, then
 builds the Windows and web versions as downloadable artifacts. On pushes to
-`main` it also publishes the web app to
-https://computergeek1507.github.io/sb_show_builder/. GitHub Pages must be set to
+`main` it also publishes the [web app](#sb-show-builder). GitHub Pages must be set to
 **Source: GitHub Actions** (repo Settings → Pages) once for this to work.
 
 Releases:
 
-- Every push to `main` replaces the
-  [`show-builder-latest`](https://github.com/computergeek1507/sb_show_builder/releases/tag/show-builder-latest)
-  pre-release with fresh `SBShowBuilder-windows.zip` and `SBShowBuilder-web.zip` files.
+- Every push to `main` replaces the `show-builder-latest` pre-release (linked
+  at the top) with fresh `SBShowBuilder-windows.zip` and `SBShowBuilder-web.zip` files.
 - Pushing a tag such as `v1.0.0` (`git tag v1.0.0 && git push origin v1.0.0`)
   creates a permanent release. The exe
   is stamped with version 1.0.0.
