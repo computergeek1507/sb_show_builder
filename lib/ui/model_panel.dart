@@ -516,10 +516,15 @@ class _ShapeSectionState extends State<_ShapeSection> {
   late int _count = widget.shape.count;
   late int _cols = widget.shape.cols, _rows = widget.shape.rows;
   late bool _serpentine = widget.shape.serpentine;
+  late int _points = widget.shape.points;
 
-  ShapeSpec get _spec => widget.shape.isStrip
-      ? ShapeSpec.strip(_count)
-      : ShapeSpec.matrix(_cols, _rows, serpentine: _serpentine);
+  ShapeSpec get _spec => switch (widget.shape.kind) {
+    ShapeKind.strip => ShapeSpec.strip(_count),
+    ShapeKind.matrix => ShapeSpec.matrix(_cols, _rows, serpentine: _serpentine),
+    ShapeKind.tree => ShapeSpec.tree(_cols, _rows),
+    ShapeKind.star => ShapeSpec.star(_count, _points),
+    ShapeKind.arch => ShapeSpec.arch(_cols, _rows),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -527,7 +532,7 @@ class _ShapeSectionState extends State<_ShapeSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.shape.isStrip)
+        if (widget.shape.kind == ShapeKind.strip)
           IntField(
             label: 'Pixels',
             value: _count,
@@ -535,7 +540,7 @@ class _ShapeSectionState extends State<_ShapeSection> {
             max: ShapeSpec.maxStripPixels,
             onChanged: (v) => setState(() => _count = v),
           )
-        else ...[
+        else if (widget.shape.kind == ShapeKind.matrix) ...[
           Row(
             children: [
               Expanded(
@@ -566,7 +571,78 @@ class _ShapeSectionState extends State<_ShapeSection> {
             value: _serpentine,
             onChanged: (v) => setState(() => _serpentine = v ?? true),
           ),
-        ],
+        ] else if (widget.shape.kind == ShapeKind.tree)
+          Row(
+            children: [
+              Expanded(
+                child: IntField(
+                  label: 'Strings',
+                  value: _cols,
+                  min: 1,
+                  max: ShapeSpec.maxSide,
+                  onChanged: (v) => setState(() => _cols = v),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: IntField(
+                  label: 'Pixels/string',
+                  value: _rows,
+                  min: 1,
+                  max: ShapeSpec.maxSide,
+                  onChanged: (v) => setState(() => _rows = v),
+                ),
+              ),
+            ],
+          )
+        else if (widget.shape.kind == ShapeKind.star)
+          Row(
+            children: [
+              Expanded(
+                child: IntField(
+                  label: 'Points',
+                  value: _points,
+                  min: 3,
+                  max: ShapeSpec.maxStarPoints,
+                  onChanged: (v) => setState(() => _points = v),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: IntField(
+                  label: 'Pixels',
+                  value: _count,
+                  min: 1,
+                  max: ShapeSpec.maxStripPixels,
+                  onChanged: (v) => setState(() => _count = v),
+                ),
+              ),
+            ],
+          )
+        else if (widget.shape.kind == ShapeKind.arch)
+          Row(
+            children: [
+              Expanded(
+                child: IntField(
+                  label: 'Arches',
+                  value: _cols,
+                  min: 1,
+                  max: ShapeSpec.maxSide,
+                  onChanged: (v) => setState(() => _cols = v),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: IntField(
+                  label: 'Pixels/arch',
+                  value: _rows,
+                  min: 1,
+                  max: ShapeSpec.maxSide,
+                  onChanged: (v) => setState(() => _rows = v),
+                ),
+              ),
+            ],
+          ),
         const SizedBox(height: 4),
         Align(
           alignment: Alignment.centerRight,

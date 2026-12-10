@@ -609,7 +609,7 @@ class _HomePageState extends State<HomePage> {
               const SizedBox(height: 6),
               OutlinedButton.icon(
                 icon: const Icon(Icons.linear_scale),
-                label: const Text('Strip / matrix…'),
+                label: const Text('Add a shape…'),
                 onPressed: _addShape,
               ),
             ],
