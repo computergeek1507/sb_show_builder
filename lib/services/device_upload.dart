@@ -97,14 +97,17 @@ class HttpDevice {
   }
 
   /// Uploads [bytes] as one multipart file to [path] (with [query]), at most
-  /// [bytesPerSecond]. [onProgress] gets 0..1. [fieldName] is the form field
-  /// the server expects the file under; [headers] are added to the request.
+  /// [bytesPerSecond] (unpaced, as fast as the connection allows, when null -
+  /// right for any device but an SB one, whose AsyncTCP web server has no
+  /// backpressure of its own). [onProgress] gets 0..1. [fieldName] is the
+  /// form field the server expects the file under; [headers] are added to
+  /// the request.
   Future<void> postFile(
     String path,
     Map<String, String> query,
     String fileName,
     Uint8List bytes, {
-    int bytesPerSecond = sbUploadBytesPerSecond,
+    int? bytesPerSecond,
     void Function(double)? onProgress,
     String fieldName = 'file',
     Map<String, String> headers = const {},
@@ -128,6 +131,7 @@ class HttpDevice {
       final end = math.min(o + chunk, bytes.length);
       req.sink.add(bytes.sublist(o, end));
       onProgress?.call(end / bytes.length);
+      if (bytesPerSecond == null) continue;
       final due = Duration(microseconds: end * 1000000 ~/ bytesPerSecond);
       if (due > clock.elapsed) await Future<void>.delayed(due - clock.elapsed);
     }
@@ -164,6 +168,7 @@ class SbDevice extends HttpDevice {
     {'path': cardPath.startsWith('/') ? cardPath : '/$cardPath'},
     cardPath.split('/').last,
     bytes,
+    bytesPerSecond: sbUploadBytesPerSecond,
     onProgress: onProgress,
   );
 
@@ -886,12 +891,21 @@ class EspixelStickDevice extends HttpDevice {
   EspixelStickDevice(super.ip, {super.client});
 
   /// Uploads [bytes] as [fileName] (POST /upload, field "file" - its web
-  /// UI's own file manager, a plain Dropzone upload).
+  /// UI's own file manager, a plain Dropzone upload). Paced like an SB
+  /// device's: this firmware is ESPAsyncWebServer-based too, so it likely
+  /// has the same no-backpressure risk.
   Future<void> uploadSequence(
     Uint8List bytes,
     String fileName, {
     void Function(double)? onProgress,
-  }) => postFile('/upload', const {}, fileName, bytes, onProgress: onProgress);
+  }) => postFile(
+    '/upload',
+    const {},
+    fileName,
+    bytes,
+    bytesPerSecond: sbUploadBytesPerSecond,
+    onProgress: onProgress,
+  );
 
   /// Sets up [cp]'s controller: its pixel outputs, and its primary input to
   /// play [fseqFileName] standalone (see [espixelStickOutputConfig] and
