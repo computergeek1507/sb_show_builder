@@ -332,6 +332,13 @@ class _UploadDialogState extends State<_UploadDialog> {
         );
         setState(() => _progress = null);
         await d.configure(cp, '$name.fseq', (l) => _log(s, l));
+        if (st.schedule.enabled) {
+          _log(
+            s,
+            'Note: an ESPixelStick has no scheduler - it just loops '
+            'the sequence whenever it has no E1.31/DDP input.',
+          );
+        }
         _end(
           s,
           _Status.ok,

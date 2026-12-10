@@ -823,7 +823,10 @@ String? _espModeWithField(Map<String, dynamic> channel, String field) {
 /// Switches an ESPixelStick V4 /conf/input_config.json document's primary
 /// input to whichever of its modes plays a local FSEQ (found by its
 /// "fseqfilename" field - typically called "FPP Remote"), and selects
-/// [fileName] there.
+/// [fileName] there. Per the firmware's own wiki, setting this ("FSEQ File
+/// to Play" in its web UI) makes the ESP "play that file on an endless
+/// loop" with no separate repeat flag needed - it only stops looping while
+/// it is actually receiving E1.31/DDP/FPP sync data.
 Map<String, dynamic> espixelStickInputConfig(
   Map<String, dynamic> config,
   String fileName,
