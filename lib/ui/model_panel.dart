@@ -501,6 +501,83 @@ class _IntFieldState extends State<IntField> {
   );
 }
 
+/// Pixel counts of a star's or circle's layers, typed as "50, 30, 20" (outer
+/// to inner; one number for a single layer). The total pixel count shows
+/// under it as the layers are typed.
+class LayersField extends StatefulWidget {
+  const LayersField({super.key, required this.value, required this.onChanged});
+  final List<int> value;
+  final ValueChanged<List<int>> onChanged;
+
+  @override
+  State<LayersField> createState() => _LayersFieldState();
+}
+
+class _LayersFieldState extends State<LayersField> {
+  late final _ctl = TextEditingController(text: widget.value.join(', '));
+  late int _total = widget.value.fold(0, (a, b) => a + b);
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: _ctl,
+    inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9, ]'))],
+    decoration: InputDecoration(
+      labelText: 'Layers (pixels, outer to inner)',
+      hintText: 'e.g. 50, 30, 20',
+      helperText: 'Total $_total pixels',
+      errorText: _error,
+      isDense: true,
+    ),
+    onChanged: (t) {
+      final parts = t
+          .split(RegExp(r'[,\s]+'))
+          .where((p) => p.isNotEmpty)
+          .map((p) => int.tryParse(p) ?? 0)
+          .toList();
+      final error = parts.isEmpty
+          ? 'Enter at least one layer'
+          : parts.any((v) => v < 1 || v > ShapeSpec.maxStripPixels)
+          ? 'Each layer is 1-${ShapeSpec.maxStripPixels} pixels'
+          : parts.length > ShapeSpec.maxLayers
+          ? 'At most ${ShapeSpec.maxLayers} layers'
+          : null;
+      setState(() {
+        _error = error;
+        if (error == null) _total = parts.fold(0, (a, b) => a + b);
+      });
+      if (error == null) widget.onChanged(parts);
+    },
+  );
+}
+
+/// How far round a tree's strings spread: full, three-quarter or half.
+class TreeDegreesPicker extends StatelessWidget {
+  const TreeDegreesPicker({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) => SegmentedButton<int>(
+    segments: [
+      for (final d in ShapeSpec.treeDegrees)
+        ButtonSegment(value: d, label: Text('$d°')),
+    ],
+    selected: {value},
+    onSelectionChanged: (s) => onChanged(s.first),
+  );
+}
+
 /// Size of a built-in strip or matrix. Changes apply on the button, so the
 /// model isn't rebuilt on every keystroke.
 class _ShapeSection extends StatefulWidget {
@@ -517,14 +594,24 @@ class _ShapeSectionState extends State<_ShapeSection> {
   late int _cols = widget.shape.cols, _rows = widget.shape.rows;
   late bool _serpentine = widget.shape.serpentine;
   late int _points = widget.shape.points;
+  late int _degrees = widget.shape.degrees;
+  late List<int> _layers = widget.shape.layers;
+
+  // A star's or circle's layers as one list, outer first: [_count] is the
+  // outer layer, [_layers] the ones inside it.
+  List<int> get _allLayers => [_count, ..._layers];
+  void _setLayers(List<int> all) => setState(() {
+    _count = all.first;
+    _layers = all.sublist(1);
+  });
 
   ShapeSpec get _spec => switch (widget.shape.kind) {
     ShapeKind.strip => ShapeSpec.strip(_count),
     ShapeKind.matrix => ShapeSpec.matrix(_cols, _rows, serpentine: _serpentine),
-    ShapeKind.tree => ShapeSpec.tree(_cols, _rows),
-    ShapeKind.star => ShapeSpec.star(_count, _points),
+    ShapeKind.tree => ShapeSpec.tree(_cols, _rows, degrees: _degrees),
+    ShapeKind.star => ShapeSpec.star(_count, _points, layers: _layers),
     ShapeKind.arch => ShapeSpec.arch(_cols, _rows),
-    ShapeKind.circle => ShapeSpec.circle(_count),
+    ShapeKind.circle => ShapeSpec.circle(_count, layers: _layers),
   };
 
   @override
@@ -572,7 +659,7 @@ class _ShapeSectionState extends State<_ShapeSection> {
             value: _serpentine,
             onChanged: (v) => setState(() => _serpentine = v ?? true),
           ),
-        ] else if (widget.shape.kind == ShapeKind.tree)
+        ] else if (widget.shape.kind == ShapeKind.tree) ...[
           Row(
             children: [
               Expanded(
@@ -595,32 +682,22 @@ class _ShapeSectionState extends State<_ShapeSection> {
                 ),
               ),
             ],
-          )
-        else if (widget.shape.kind == ShapeKind.star)
-          Row(
-            children: [
-              Expanded(
-                child: IntField(
-                  label: 'Points',
-                  value: _points,
-                  min: 3,
-                  max: ShapeSpec.maxStarPoints,
-                  onChanged: (v) => setState(() => _points = v),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: IntField(
-                  label: 'Pixels',
-                  value: _count,
-                  min: 1,
-                  max: ShapeSpec.maxStripPixels,
-                  onChanged: (v) => setState(() => _count = v),
-                ),
-              ),
-            ],
-          )
-        else if (widget.shape.kind == ShapeKind.arch)
+          ),
+          const SizedBox(height: 8),
+          TreeDegreesPicker(
+            value: _degrees,
+            onChanged: (v) => setState(() => _degrees = v),
+          ),
+        ] else if (widget.shape.kind == ShapeKind.star) ...[
+          IntField(
+            label: 'Points',
+            value: _points,
+            min: 3,
+            max: ShapeSpec.maxStarPoints,
+            onChanged: (v) => setState(() => _points = v),
+          ),
+          LayersField(value: _allLayers, onChanged: _setLayers),
+        ] else if (widget.shape.kind == ShapeKind.arch)
           Row(
             children: [
               Expanded(
@@ -645,19 +722,13 @@ class _ShapeSectionState extends State<_ShapeSection> {
             ],
           )
         else if (widget.shape.kind == ShapeKind.circle)
-          IntField(
-            label: 'Pixels',
-            value: _count,
-            min: 1,
-            max: ShapeSpec.maxStripPixels,
-            onChanged: (v) => setState(() => _count = v),
-          ),
+          LayersField(value: _allLayers, onChanged: _setLayers),
         const SizedBox(height: 4),
         Align(
           alignment: Alignment.centerRight,
           child: FilledButton.tonal(
             onPressed: changed ? () => widget.onApply(_spec) : null,
-            child: Text(changed ? 'Apply (${_spec.count} pixels)' : 'Apply'),
+            child: Text(changed ? 'Apply (${_spec.pixels} pixels)' : 'Apply'),
           ),
         ),
         Text(

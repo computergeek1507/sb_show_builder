@@ -126,7 +126,15 @@ List<({double x, double y})> _walkStarOutline({
 }) {
   final segments = starPoints * 2;
   final vertices = <({double x, double y})>[];
-  var curAngle = startAngle;
+  // The star always has a point straight up (outer points at multiples of
+  // pointAngleGap, knees halfway between); the start location only picks
+  // which knee the walk begins at: the one nearest [startAngle], breaking a
+  // tie (e.g. Top on an odd-pointed star) toward the knee just behind it, so
+  // the walk reaches the point at [startAngle] next.
+  final halfGap = pointAngleGap / 2;
+  final target = startAngle - directionUnit * 1e-6;
+  final k = ((target - halfGap) / pointAngleGap).round();
+  var curAngle = halfGap + k * pointAngleGap;
   for (var i = 0; i < segments; i++) {
     // Index 0 is an inner "knee" vertex, not an outer point — the walk (and
     // so node 1 of each layer) starts at a knee, matching xLights' own

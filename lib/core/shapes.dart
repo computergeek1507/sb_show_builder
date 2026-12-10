@@ -19,50 +19,71 @@ class ShapeSpec {
       cols = count,
       rows = 1,
       serpentine = false,
-      points = 0;
+      points = 0,
+      degrees = 360,
+      layers = const [];
   const ShapeSpec.matrix(this.cols, this.rows, {this.serpentine = true})
     : kind = ShapeKind.matrix,
       count = cols * rows,
-      points = 0;
+      points = 0,
+      degrees = 360,
+      layers = const [];
 
-  /// A round mega tree: [cols] strings (branches), [rows] pixels per string.
-  const ShapeSpec.tree(this.cols, this.rows)
+  /// A mega tree: [cols] strings (branches), [rows] pixels per string, the
+  /// strings spread over [degrees] (360 = a full round tree, 180/270 = a
+  /// half or three-quarter tree against a wall).
+  const ShapeSpec.tree(this.cols, this.rows, {this.degrees = 360})
     : kind = ShapeKind.tree,
       count = cols * rows,
       serpentine = false,
-      points = 0;
+      points = 0,
+      layers = const [];
 
-  /// A [points]-pointed star outline traced by [count] pixels.
-  const ShapeSpec.star(this.count, this.points)
+  /// A [points]-pointed star outline traced by [count] pixels, plus one
+  /// smaller star nested inside per entry of [layers] (pixel counts, outer
+  /// to inner).
+  const ShapeSpec.star(this.count, this.points, {this.layers = const []})
     : kind = ShapeKind.star,
       cols = count,
       rows = 1,
-      serpentine = false;
+      serpentine = false,
+      degrees = 360;
 
   /// [cols] side-by-side arches, each [rows] pixels.
   const ShapeSpec.arch(this.cols, this.rows)
     : kind = ShapeKind.arch,
       count = cols * rows,
       serpentine = false,
-      points = 0;
+      points = 0,
+      degrees = 360,
+      layers = const [];
 
-  /// A single ring of [count] pixels.
-  const ShapeSpec.circle(this.count)
+  /// A ring of [count] pixels, plus one smaller concentric ring per entry of
+  /// [layers] (pixel counts, outer to inner).
+  const ShapeSpec.circle(this.count, {this.layers = const []})
     : kind = ShapeKind.circle,
       cols = count,
       rows = 1,
       serpentine = false,
-      points = 0;
+      points = 0,
+      degrees = 360;
 
   final ShapeKind kind;
-  final int count; // pixels
+  final int count; // pixels (just the outer layer of a layered star/circle)
   final int cols, rows; // meaning depends on kind - see each constructor
   final bool serpentine;
   final int points; // star points; unused (0) for every other kind
+  final int degrees; // tree spread; 360 for every other kind
+  final List<int> layers; // star/circle inner layers; empty otherwise
 
   static const maxStripPixels = 5440;
   static const maxSide = 200;
   static const maxStarPoints = 20;
+  static const maxLayers = 10; // outer layer included
+  static const treeDegrees = [180, 270, 360];
+
+  /// All the shape's pixels, inner layers included.
+  int get pixels => layers.fold(count, (a, b) => a + b);
 
   bool get isStrip => kind == ShapeKind.strip;
 
@@ -70,7 +91,8 @@ class ShapeSpec {
   String get defaultName => switch (kind) {
     ShapeKind.strip => 'Strip $count',
     ShapeKind.matrix => 'Matrix ${cols}x$rows',
-    ShapeKind.tree => 'Tree ${cols}x$rows',
+    ShapeKind.tree =>
+      'Tree ${cols}x$rows${degrees == 360 ? '' : ' $degrees°'}',
     ShapeKind.star => 'Star ${points}pt',
     ShapeKind.arch => 'Arch ${cols}x$rows',
     ShapeKind.circle => 'Circle $count',
@@ -135,6 +157,7 @@ class ShapeSpec {
           _syntheticModel(n, {
             'NumStrings': '$cols',
             'NodesPerString': '$rows',
+            'TreeDegrees': '$degrees',
           }),
         );
       case ShapeKind.star:
@@ -143,6 +166,7 @@ class ShapeSpec {
             'NumStrings': '1',
             'NodesPerString': '$count',
             'StarPoints': '$points',
+            ..._layerAttrs('StarCenterPercent'),
           }),
         );
       case ShapeKind.arch:
@@ -151,10 +175,25 @@ class ShapeSpec {
         );
       case ShapeKind.circle:
         return buildCircle(
-          _syntheticModel(n, {'NumStrings': '1', 'NodesPerString': '$count'}),
+          _syntheticModel(n, {
+            'NumStrings': '1',
+            'NodesPerString': '$count',
+            ..._layerAttrs('CenterPercent'),
+          }),
         );
     }
   }
+
+  /// xLights' attributes for a layered star/circle: `LayerSizes` lists the
+  /// layers innermost-first, and [centerKey] sizes the innermost layer as a
+  /// percent of the outer one - in proportion to its pixel count, so the
+  /// layers keep about the same pixel spacing.
+  Map<String, String> _layerAttrs(String centerKey) => layers.isEmpty
+      ? const {}
+      : {
+          'LayerSizes': [count, ...layers].reversed.join(','),
+          centerKey: (100 * layers.last / count).toStringAsFixed(2),
+        };
 
   /// A minimal `<model>` element carrying just [name] and [attrs] - enough
   /// for [buildTree]/[buildStar]/[buildArches], which read xLights model
@@ -179,15 +218,34 @@ class ShapeSpec {
       'rows': rows,
       'serpentine': serpentine,
     },
-    ShapeKind.tree => {'kind': 'tree', 'cols': cols, 'rows': rows},
-    ShapeKind.star => {'kind': 'star', 'count': count, 'points': points},
+    ShapeKind.tree => {
+      'kind': 'tree',
+      'cols': cols,
+      'rows': rows,
+      'degrees': degrees,
+    },
+    ShapeKind.star => {
+      'kind': 'star',
+      'count': count,
+      'points': points,
+      if (layers.isNotEmpty) 'layers': layers,
+    },
     ShapeKind.arch => {'kind': 'arch', 'cols': cols, 'rows': rows},
-    ShapeKind.circle => {'kind': 'circle', 'count': count},
+    ShapeKind.circle => {
+      'kind': 'circle',
+      'count': count,
+      if (layers.isNotEmpty) 'layers': layers,
+    },
   };
 
   static ShapeSpec? fromJson(Object? j) {
     if (j is! Map) return null;
     int n(String k, int d) => (j[k] as num? ?? d).toInt();
+    final layers = [
+      for (final v in (j['layers'] as List? ?? const []).take(maxLayers - 1))
+        if (v is num) v.toInt().clamp(1, maxStripPixels),
+    ];
+    final degrees = n('degrees', 360);
     return switch (j['kind']) {
       'strip' => ShapeSpec.strip(n('count', 50).clamp(1, maxStripPixels)),
       'matrix' => ShapeSpec.matrix(
@@ -198,16 +256,21 @@ class ShapeSpec {
       'tree' => ShapeSpec.tree(
         n('cols', 8).clamp(1, maxSide),
         n('rows', 50).clamp(1, maxSide),
+        degrees: treeDegrees.contains(degrees) ? degrees : 360,
       ),
       'star' => ShapeSpec.star(
         n('count', 50).clamp(1, maxStripPixels),
         n('points', 5).clamp(3, maxStarPoints),
+        layers: layers,
       ),
       'arch' => ShapeSpec.arch(
         n('cols', 3).clamp(1, maxSide),
         n('rows', 50).clamp(1, maxSide),
       ),
-      'circle' => ShapeSpec.circle(n('count', 50).clamp(1, maxStripPixels)),
+      'circle' => ShapeSpec.circle(
+        n('count', 50).clamp(1, maxStripPixels),
+        layers: layers,
+      ),
       _ => null,
     };
   }
@@ -238,8 +301,22 @@ class ShapeSpec {
       other.cols == cols &&
       other.rows == rows &&
       other.serpentine == serpentine &&
-      other.points == points;
+      other.points == points &&
+      other.degrees == degrees &&
+      other.layers.length == layers.length &&
+      Iterable<int>.generate(
+        layers.length,
+      ).every((i) => other.layers[i] == layers[i]);
 
   @override
-  int get hashCode => Object.hash(kind, count, cols, rows, serpentine, points);
+  int get hashCode => Object.hash(
+    kind,
+    count,
+    cols,
+    rows,
+    serpentine,
+    points,
+    degrees,
+    Object.hashAll(layers),
+  );
 }

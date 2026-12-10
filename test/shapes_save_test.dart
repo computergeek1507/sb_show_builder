@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sb_show_builder/core/effects.dart';
 import 'package:sb_show_builder/core/show.dart';
+import 'package:sb_show_builder/models/wired_model.dart';
 
 void main() {
   test('strips and matrices survive save and load (autosave)', () {
@@ -71,5 +72,49 @@ void main() {
     expect(LayoutModel.fromShape(const ShapeSpec.star(50, 5)).nodeCount, 50);
     expect(LayoutModel.fromShape(const ShapeSpec.arch(3, 50)).nodeCount, 150);
     expect(LayoutModel.fromShape(const ShapeSpec.circle(50)).nodeCount, 50);
+  });
+
+  test('a five-point star points up', () {
+    final w = const ShapeSpec.star(100, 5).toWired();
+    // y is down: the topmost pixel is the upper point's tip, on the axis.
+    final top = w.nodes.reduce((a, b) => a.y < b.y ? a : b);
+    final bottom = w.nodes.reduce((a, b) => a.y > b.y ? a : b);
+    expect(top.x.abs(), lessThan(1e-6));
+    expect(top.y.abs(), greaterThan(bottom.y.abs()));
+  });
+
+  test('tree degrees and star/circle layers survive save and load', () {
+    final shapes = [
+      const ShapeSpec.tree(8, 50, degrees: 180),
+      const ShapeSpec.tree(8, 50, degrees: 270),
+      const ShapeSpec.star(50, 5, layers: [30, 20]),
+      const ShapeSpec.circle(60, layers: [40]),
+    ];
+    final show = Show(models: [for (final s in shapes) LayoutModel.fromShape(s)]);
+    final back = Show.fromProjectJson(show.toProjectJson());
+    for (var i = 0; i < shapes.length; i++) {
+      expect(back.models[i].shape, shapes[i]);
+      expect(back.models[i].nodeCount, shapes[i].pixels);
+    }
+    expect(shapes[2].pixels, 100);
+    expect(shapes[3].pixels, 100);
+    expect(shapes[0], isNot(const ShapeSpec.tree(8, 50)));
+    expect(shapes[2], isNot(const ShapeSpec.star(50, 5, layers: [30])));
+  });
+
+  test('a 180 degree tree is wired differently from a round one', () {
+    final round = LayoutModel.fromShape(const ShapeSpec.tree(16, 20));
+    final half = LayoutModel.fromShape(
+      const ShapeSpec.tree(16, 20, degrees: 180),
+    );
+    expect(half.nodeCount, round.nodeCount);
+    expect(half.xy, isNot(round.xy));
+  });
+
+  test('layered star wires the outer star first; layers shrink inward', () {
+    final w = const ShapeSpec.star(50, 5, layers: [30]).toWired();
+    double maxR(Iterable<WiredNode> ns) =>
+        ns.map((n) => n.x * n.x + n.y * n.y).reduce((a, b) => a > b ? a : b);
+    expect(maxR(w.nodes.take(50)), greaterThan(maxR(w.nodes.skip(50))));
   });
 }
