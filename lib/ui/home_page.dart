@@ -660,6 +660,114 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// The port being dragged over, while a model is dragged along the port
+  /// strip: the ports it would land on are outlined.
+  ({LayoutModel model, int start})? _portHover;
+
+  /// One port in the bottom bar's strip. Tap selects its model; drag a used
+  /// port onto other ports to move the model there, keeping the grabbed port
+  /// under the pointer (dropping onto one other model swaps the two).
+  Widget _portTile(
+    PortSlot s,
+    ControllerPlan viewPlan,
+    List<LayoutModel> models,
+  ) {
+    final m = s.model;
+    final hover = _portHover;
+    final landing =
+        hover != null &&
+        s.port >= hover.start &&
+        s.port < hover.start + hover.model.portCount;
+    Widget box({bool dragging = false}) => Container(
+      height: 30,
+      margin: const EdgeInsets.symmetric(horizontal: 1.5),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: m == null || dragging
+            ? Colors.white10
+            : _modelColor(models.indexOf(m)),
+        borderRadius: BorderRadius.circular(4),
+        border: landing
+            ? Border.all(color: Colors.lightBlueAccent, width: 2)
+            : m != null && m.id == state.selectedId
+            ? Border.all(color: Colors.white, width: 2)
+            : null,
+      ),
+      child: Text(
+        viewPlan.slots.length > 32
+            ? ''
+            : m == null
+            ? '${s.port}'
+            : '${s.port}\n${s.pixelCount}',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 10,
+          height: 1.1,
+          color: m == null || dragging ? Colors.white38 : Colors.black,
+        ),
+      ),
+    );
+    Widget tile = Tooltip(
+      message: m == null
+          ? 'Port ${s.port}: unused (dark)'
+          : 'Port ${s.port}: ${m.name}\n${s.pixelCount} px · start ch ${viewPlan.controllerChannel(s)}'
+                ' · ${colorOrders[s.colorOrder]} · ${s.brightness}%'
+                '\nDrag to move to other ports',
+      child: InkWell(
+        onTap: m == null ? null : () => state.select(m.id),
+        child: box(),
+      ),
+    );
+    if (m != null) {
+      tile = Draggable<_PortDrag>(
+        data: (model: m, grabbed: s.port - m.startPort),
+        dragAnchorStrategy: pointerDragAnchorStrategy,
+        feedback: Material(
+          color: _modelColor(models.indexOf(m)),
+          borderRadius: BorderRadius.circular(4),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Text(
+              m.name,
+              style: const TextStyle(fontSize: 12, color: Colors.black),
+            ),
+          ),
+        ),
+        childWhenDragging: box(dragging: true),
+        onDragStarted: () => state.select(m.id),
+        onDragEnd: (_) => setState(() => _portHover = null),
+        child: tile,
+      );
+    }
+    return DragTarget<_PortDrag>(
+      onWillAcceptWithDetails: (d) {
+        setState(
+          () => _portHover = (
+            model: d.data.model,
+            start: s.port - d.data.grabbed,
+          ),
+        );
+        return true;
+      },
+      onLeave: (_) => setState(() => _portHover = null),
+      onAcceptWithDetails: (d) {
+        setState(() => _portHover = null);
+        final moved = d.data.model;
+        if (!state.movePorts(moved, s.port - d.data.grabbed)) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                "Can't move ${moved.name} there: it would cover more than "
+                "one model, or they don't fit when swapped.",
+              ),
+            ),
+          );
+        }
+      },
+      builder: (_, _, _) => tile,
+    );
+  }
+
   Widget _bottomBar() {
     final plan = state.plan;
     final st = state.show.settings;
@@ -696,49 +804,7 @@ class _HomePageState extends State<HomePage> {
               ],
               const Text('Ports  '),
               for (final s in viewPlan.slots)
-                Expanded(
-                  child: Tooltip(
-                    message: s.model == null
-                        ? 'Port ${s.port}: unused (dark)'
-                        : 'Port ${s.port}: ${s.model!.name}\n${s.pixelCount} px · start ch ${viewPlan.controllerChannel(s)}'
-                              ' · ${colorOrders[s.colorOrder]} · ${s.brightness}%',
-                    child: InkWell(
-                      onTap: s.model == null
-                          ? null
-                          : () => state.select(s.model!.id),
-                      child: Container(
-                        height: 30,
-                        margin: const EdgeInsets.symmetric(horizontal: 1.5),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: s.model == null
-                              ? Colors.white10
-                              : _modelColor(models.indexOf(s.model!)),
-                          borderRadius: BorderRadius.circular(4),
-                          border:
-                              s.model != null && s.model!.id == state.selectedId
-                              ? Border.all(color: Colors.white, width: 2)
-                              : null,
-                        ),
-                        child: Text(
-                          viewPlan.slots.length > 32
-                              ? ''
-                              : s.model == null
-                              ? '${s.port}'
-                              : '${s.port}\n${s.pixelCount}',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 10,
-                            height: 1.1,
-                            color: s.model == null
-                                ? Colors.white38
-                                : Colors.black,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+                Expanded(child: _portTile(s, viewPlan, models)),
             ],
           ),
           const SizedBox(height: 8),
@@ -887,3 +953,7 @@ class _HomePageState extends State<HomePage> {
 
 Color _modelColor(int i) =>
     HSVColor.fromAHSV(1, (i * 67.0) % 360, 0.55, 0.95).toColor();
+
+/// A model being dragged along the port strip, and which of its ports
+/// (0 = its start port) was grabbed.
+typedef _PortDrag = ({LayoutModel model, int grabbed});

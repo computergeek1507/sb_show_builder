@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -176,6 +177,56 @@ class ShowState extends ChangeNotifier {
     final r = m.withShape(s)..spreadOverPorts(show.controllerOf(m));
     show.models[i] = r;
     changed();
+  }
+
+  /// Moves [m] so its ports start at [start] on its controller (clamped so
+  /// they all fit). If that lands on exactly one other model, the two swap
+  /// places: each takes the other's end of the span they cover. Returns
+  /// false, changing nothing, if the move would land on more than one model
+  /// or the swap doesn't fit.
+  bool movePorts(LayoutModel m, int start) {
+    final c = show.controllerOf(m);
+    start = start.clamp(1, math.max(1, c.portCount - m.portCount + 1));
+    if (start == m.startPort) return true;
+    bool overlaps(int s1, int n1, int s2, int n2) =>
+        s1 < s2 + n2 && s2 < s1 + n1;
+    final others = show.modelsOn(c).where((o) => o != m).toList();
+    final hits = [
+      for (final o in others)
+        if (overlaps(start, m.portCount, o.startPort, o.portCount)) o,
+    ];
+    if (hits.isEmpty) {
+      m.startPort = start;
+      changed();
+      return true;
+    }
+    if (hits.length > 1) return false;
+    final b = hits.single;
+    final int mStart, bStart;
+    if (b.startPort > m.startPort) {
+      bStart = m.startPort;
+      mStart = b.endPort - m.portCount + 1;
+    } else {
+      mStart = b.startPort;
+      bStart = m.endPort - b.portCount + 1;
+    }
+    final fits =
+        mStart >= 1 &&
+        bStart >= 1 &&
+        mStart + m.portCount - 1 <= c.portCount &&
+        bStart + b.portCount - 1 <= c.portCount &&
+        !overlaps(mStart, m.portCount, bStart, b.portCount) &&
+        !others.any(
+          (o) =>
+              o != b &&
+              (overlaps(mStart, m.portCount, o.startPort, o.portCount) ||
+                  overlaps(bStart, b.portCount, o.startPort, o.portCount)),
+        );
+    if (!fits) return false;
+    m.startPort = mStart;
+    b.startPort = bStart;
+    changed();
+    return true;
   }
 
   void duplicate(LayoutModel m) {

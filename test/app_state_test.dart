@@ -65,6 +65,33 @@ void main() {
     expect(state.show.models.last.portCount, 9);
   });
 
+  test('dragging a model to other ports moves it, or swaps with one', () {
+    final state = ShowState();
+    addTearDown(state.dispose);
+    state.add(strip(200)); // ports 1-2
+    state.add(strip(100)); // port 3
+    final a = state.show.models[0], b = state.show.models[1];
+    expect([a.startPort, a.endPort, b.startPort], [1, 2, 3]);
+
+    expect(state.movePorts(a, 10), isTrue, reason: 'free ports');
+    expect([a.startPort, a.endPort], [10, 11]);
+    expect(state.movePorts(a, 16), isTrue, reason: 'clamped to fit');
+    expect([a.startPort, a.endPort], [15, 16]);
+
+    // Back next to b, then onto it: they swap ends of the span.
+    expect(state.movePorts(a, 1), isTrue);
+    expect(state.movePorts(a, 2), isTrue);
+    expect([b.startPort, a.startPort, a.endPort], [1, 2, 3]);
+
+    // Landing on two models at once is refused and changes nothing.
+    state.add(strip(100)); // port 4
+    state.add(strip(100)); // port 5
+    final c = state.show.models[2], d = state.show.models[3];
+    expect([c.startPort, d.startPort], [4, 5]);
+    expect(state.movePorts(a, 4), isFalse);
+    expect([b.startPort, a.startPort, c.startPort, d.startPort], [1, 2, 4, 5]);
+  });
+
   group('built-in shapes', shapeTests);
   group('delete, copy and paste', clipboardTests);
 }
