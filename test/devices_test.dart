@@ -784,6 +784,37 @@ void main() {
       );
     });
 
+    test('configure sends the config as a POST (a PUT 404s)', () async {
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/state') {
+          return http.Response(
+            jsonEncode({
+              'system': {'number_of_local_outputs': 16},
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/config') {
+          if (req.method == 'GET') {
+            return http.Response(
+              jsonEncode({
+                'system': {'operating_mode': 'ddp'},
+                'outputs': [
+                  for (var i = 0; i < 16; i++) {'virtual_strings': []},
+                ],
+              }),
+              200,
+            );
+          }
+          expect(req.method, 'POST');
+          return http.Response(jsonEncode({'success': true}), 200);
+        }
+        fail('unexpected ${req.method} ${req.url.path}');
+      });
+      final cp = planPorts(mixedShow()).controllers[2];
+      await GeniusDevice('10.0.0.3', client: client).configure(cp, (_) {});
+    });
+
     test('setPlaylist loops when the schedule is off', () async {
       Map<String, dynamic>? sent;
       final client = MockClient((req) async {

@@ -733,8 +733,9 @@ class GeniusDevice extends HttpDevice {
           ? 'Setting standalone player mode and $local outputs…'
           : 'Sending ${cp.ddp ? 'DDP' : 'E1.31'} input and $local outputs…',
     );
+    // POST: a PUT 404s against the real device, confirmed live.
     await sendJson(
-      'PUT',
+      'POST',
       '/api/config',
       geniusConfig(
         config.cast<String, dynamic>(),
