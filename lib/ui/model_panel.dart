@@ -524,6 +524,7 @@ class _ShapeSectionState extends State<_ShapeSection> {
     ShapeKind.tree => ShapeSpec.tree(_cols, _rows),
     ShapeKind.star => ShapeSpec.star(_count, _points),
     ShapeKind.arch => ShapeSpec.arch(_cols, _rows),
+    ShapeKind.circle => ShapeSpec.circle(_count),
   };
 
   @override
@@ -642,6 +643,14 @@ class _ShapeSectionState extends State<_ShapeSection> {
                 ),
               ),
             ],
+          )
+        else if (widget.shape.kind == ShapeKind.circle)
+          IntField(
+            label: 'Pixels',
+            value: _count,
+            min: 1,
+            max: ShapeSpec.maxStripPixels,
+            onChanged: (v) => setState(() => _count = v),
           ),
         const SizedBox(height: 4),
         Align(

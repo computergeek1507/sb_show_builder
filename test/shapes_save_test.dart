@@ -22,10 +22,11 @@ void main() {
     final tree = LayoutModel.fromShape(const ShapeSpec.tree(8, 50));
     final star = LayoutModel.fromShape(const ShapeSpec.star(50, 5));
     final arch = LayoutModel.fromShape(const ShapeSpec.arch(3, 50));
-    final show = Show(models: [strip, serp, plain, tree, star, arch]);
+    final circle = LayoutModel.fromShape(const ShapeSpec.circle(50));
+    final show = Show(models: [strip, serp, plain, tree, star, arch, circle]);
 
     final back = Show.fromProjectJson(show.toProjectJson());
-    expect(back.models, hasLength(6));
+    expect(back.models, hasLength(7));
     for (final (a, b) in [
       (strip, back.models[0]),
       (serp, back.models[1]),
@@ -33,6 +34,7 @@ void main() {
       (tree, back.models[3]),
       (star, back.models[4]),
       (arch, back.models[5]),
+      (circle, back.models[6]),
     ]) {
       expect(b.shape, a.shape, reason: a.name);
       expect(b.name, a.name);
@@ -56,6 +58,7 @@ void main() {
     expect(back.models[3].displayAs, 'Tree');
     expect(back.models[4].displayAs, 'Star');
     expect(back.models[5].displayAs, 'Arches');
+    expect(back.models[6].displayAs, 'Circle');
 
     // Still editable as a shape after loading: resize keeps place and effect.
     final resized = back.models[1].withShape(const ShapeSpec.matrix(30, 10));
@@ -63,9 +66,10 @@ void main() {
     expect(resized.x, serp.x);
   });
 
-  test('tree, star and arch build the right pixel counts', () {
+  test('tree, star, arch and circle build the right pixel counts', () {
     expect(LayoutModel.fromShape(const ShapeSpec.tree(8, 50)).nodeCount, 400);
     expect(LayoutModel.fromShape(const ShapeSpec.star(50, 5)).nodeCount, 50);
     expect(LayoutModel.fromShape(const ShapeSpec.arch(3, 50)).nodeCount, 150);
+    expect(LayoutModel.fromShape(const ShapeSpec.circle(50)).nodeCount, 50);
   });
 }

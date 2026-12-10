@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import '../core/show.dart';
 import 'model_panel.dart' show IntField;
 
-/// A plain strip, matrix, tree, star or arch, for props that have no vendor
-/// .xmodel.
+/// A plain strip, matrix, tree, star, arch or circle, for props that have no
+/// vendor .xmodel.
 Future<LayoutModel?> addShapeDialog(BuildContext context) =>
     showDialog<LayoutModel>(
       context: context,
@@ -24,12 +24,14 @@ class _ShapeDialogState extends State<_ShapeDialog> {
   int _treeStrings = 8, _treeNodes = 50;
   int _starCount = 50, _starPoints = 5;
   int _archCount = 3, _archNodes = 50;
+  int _circleCount = 50;
 
   LayoutModel _build() => LayoutModel.fromShape(switch (_kind) {
     'matrix' => ShapeSpec.matrix(_cols, _rows, serpentine: _serpentine),
     'tree' => ShapeSpec.tree(_treeStrings, _treeNodes),
     'star' => ShapeSpec.star(_starCount, _starPoints),
     'arch' => ShapeSpec.arch(_archCount, _archNodes),
+    'circle' => ShapeSpec.circle(_circleCount),
     _ => ShapeSpec.strip(_count),
   });
 
@@ -37,7 +39,7 @@ class _ShapeDialogState extends State<_ShapeDialog> {
   Widget build(BuildContext context) => AlertDialog(
     title: const Text('Add a shape'),
     content: SizedBox(
-      width: 480,
+      width: 560,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -69,6 +71,11 @@ class _ShapeDialogState extends State<_ShapeDialog> {
                   value: 'arch',
                   label: Text('Arch'),
                   icon: Icon(Icons.gesture),
+                ),
+                ButtonSegment(
+                  value: 'circle',
+                  label: Text('Circle'),
+                  icon: Icon(Icons.circle_outlined),
                 ),
               ],
               selected: {_kind},
@@ -185,6 +192,14 @@ class _ShapeDialogState extends State<_ShapeDialog> {
                   ),
                 ),
               ],
+            )
+          else if (_kind == 'circle')
+            IntField(
+              label: 'Pixels',
+              value: _circleCount,
+              min: 1,
+              max: ShapeSpec.maxStripPixels,
+              onChanged: (v) => _circleCount = v,
             ),
         ],
       ),

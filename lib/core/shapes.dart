@@ -1,16 +1,17 @@
-/// Built-in strips, matrices, trees, stars and arches: props with no vendor
-/// .xmodel. The spec is kept with the model so its size can be changed after
-/// it was added.
+/// Built-in strips, matrices, trees, stars, arches and circles: props with no
+/// vendor .xmodel. The spec is kept with the model so its size can be changed
+/// after it was added.
 library;
 
 import 'package:xml/xml.dart';
 
 import '../models/wired_model.dart';
 import '../services/geometry/arches_geometry.dart';
+import '../services/geometry/circle_geometry.dart';
 import '../services/geometry/star_geometry.dart';
 import '../services/geometry/tree_geometry.dart';
 
-enum ShapeKind { strip, matrix, tree, star, arch }
+enum ShapeKind { strip, matrix, tree, star, arch, circle }
 
 class ShapeSpec {
   const ShapeSpec.strip(this.count)
@@ -45,6 +46,14 @@ class ShapeSpec {
       serpentine = false,
       points = 0;
 
+  /// A single ring of [count] pixels.
+  const ShapeSpec.circle(this.count)
+    : kind = ShapeKind.circle,
+      cols = count,
+      rows = 1,
+      serpentine = false,
+      points = 0;
+
   final ShapeKind kind;
   final int count; // pixels
   final int cols, rows; // meaning depends on kind - see each constructor
@@ -64,6 +73,7 @@ class ShapeSpec {
     ShapeKind.tree => 'Tree ${cols}x$rows',
     ShapeKind.star => 'Star ${points}pt',
     ShapeKind.arch => 'Arch ${cols}x$rows',
+    ShapeKind.circle => 'Circle $count',
   };
 
   String get source => switch (kind) {
@@ -72,6 +82,7 @@ class ShapeSpec {
     ShapeKind.tree => 'Built-in tree',
     ShapeKind.star => 'Built-in star',
     ShapeKind.arch => 'Built-in arch',
+    ShapeKind.circle => 'Built-in circle',
   };
 
   String get displayAs => switch (kind) {
@@ -80,6 +91,7 @@ class ShapeSpec {
     ShapeKind.tree => 'Tree',
     ShapeKind.star => 'Star',
     ShapeKind.arch => 'Arches',
+    ShapeKind.circle => 'Circle',
   };
 
   /// Nodes in wiring order. A matrix starts top-left and runs along rows from
@@ -137,6 +149,10 @@ class ShapeSpec {
         return buildArches(
           _syntheticModel(n, {'NumArches': '$cols', 'NodesPerArch': '$rows'}),
         );
+      case ShapeKind.circle:
+        return buildCircle(
+          _syntheticModel(n, {'NumStrings': '1', 'NodesPerString': '$count'}),
+        );
     }
   }
 
@@ -166,6 +182,7 @@ class ShapeSpec {
     ShapeKind.tree => {'kind': 'tree', 'cols': cols, 'rows': rows},
     ShapeKind.star => {'kind': 'star', 'count': count, 'points': points},
     ShapeKind.arch => {'kind': 'arch', 'cols': cols, 'rows': rows},
+    ShapeKind.circle => {'kind': 'circle', 'count': count},
   };
 
   static ShapeSpec? fromJson(Object? j) {
@@ -190,6 +207,7 @@ class ShapeSpec {
         n('cols', 3).clamp(1, maxSide),
         n('rows', 50).clamp(1, maxSide),
       ),
+      'circle' => ShapeSpec.circle(n('count', 50).clamp(1, maxStripPixels)),
       _ => null,
     };
   }
