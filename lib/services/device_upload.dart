@@ -142,10 +142,20 @@ class HttpDevice {
         await sent.timeout(timeout + Duration(seconds: bytes.length ~/ 8192)),
       );
       _decode('upload of $fileName', r);
-    } on UploadException {
-      rethrow;
     } catch (e) {
-      _fail('upload of $fileName', e);
+      // A reset/aborted write, or a gateway/timeout status with no body (a
+      // Falcon returns a bare HTTP 504 this way), means the controller
+      // couldn't actually write the file - almost always missing,
+      // unformatted or full local storage (confirmed live against a real
+      // Falcon with no SD card inserted), rather than a network problem.
+      final detail = e is UploadException
+          ? e.message
+          : '$ip: upload of $fileName failed ($e).';
+      throw UploadException(
+        '$detail Check that the controller has working, formatted local '
+        'storage (an SD card, on most) - that is the most common cause of '
+        'an upload failing partway through or timing out.',
+      );
     }
   }
 }

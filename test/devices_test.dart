@@ -1098,6 +1098,26 @@ void main() {
       expect(progress.last, 1.0);
     });
 
+    test(
+      'a bare upload failure gets a clearer, SD-card-pointing message',
+      () async {
+        final client = MockClient((req) async => http.Response('', 504));
+        await expectLater(
+          FalconV4Device(
+            '10.0.0.2',
+            client: client,
+          ).uploadSequence(Uint8List(10), 'show.fseq'),
+          throwsA(
+            isA<UploadException>().having(
+              (e) => e.message,
+              'message',
+              allOf(contains('HTTP 504'), contains('formatted local storage')),
+            ),
+          ),
+        );
+      },
+    );
+
     test('SB Pixel 16 setup: config, SD copy, reboot', () async {
       final calls = <String>[];
       final client = MockClient((req) async {
