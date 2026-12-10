@@ -754,6 +754,13 @@ void main() {
       expect(dc['outputs'][3]['virtual_strings'][0]['sc'], d.channelStart + 1);
       expect(geniusBrightness(30), 30);
       expect(geniusBrightness(12), 10);
+
+      // A on the Garage controller spans ports 2-3: each gets a string index.
+      final garage = plan.controllers[0];
+      final gc = geniusConfig({'system': {}}, garage, 16);
+      final gouts = gc['outputs'] as List;
+      expect(gouts[1]['virtual_strings'][0]['n'], 'A-st1');
+      expect(gouts[2]['virtual_strings'][0]['n'], 'A-st2');
     });
 
     test('configure refuses a show using more ports than it has', () async {

@@ -177,6 +177,14 @@ class SbDevice extends HttpDevice {
 
 // ── Falcon V4 / V5 ──────────────────────────────────────────────────────────
 
+/// A model spanning several ports gets "Name-st1", "Name-st2"... (one per
+/// port, in port order, [port] 1-based); the name is truncated to 20
+/// characters first. A single-port model just gets its (truncated) name.
+String controllerStringName(LayoutModel m, int port) {
+  final base = m.name.length > 20 ? m.name.substring(0, 20) : m.name;
+  return m.portCount > 1 ? '$base-st${port - m.startPort + 1}' : base;
+}
+
 /// Builds the strings ("SP") a Falcon V4 needs for [cp], one per port.
 ///
 /// [addressing] is the controller's "A" status value: 0 = absolute channels,
@@ -208,13 +216,6 @@ List<Map<String, dynamic>> falconV4Strings(
     return (0, channel - 1);
   }
 
-  // A model spanning several ports gets "Name-st1", "Name-st2"... (one per
-  // port, in port order); the name is truncated to 20 characters first.
-  String stringName(LayoutModel m, int index) {
-    final base = m.name.length > 20 ? m.name.substring(0, 20) : m.name;
-    return m.portCount > 1 ? '$base-st$index' : base;
-  }
-
   return [
     for (final s in cp.slots)
       () {
@@ -241,7 +242,7 @@ List<Map<String, dynamic>> falconV4Strings(
           'gp': 1,
           'nm': m == null
               ? 'Port ${s.port}'
-              : _ascii(stringName(m, s.port - m.startPort + 1)),
+              : _ascii(controllerStringName(m, s.port)),
           'bl': 0,
         };
       }(),
@@ -666,7 +667,7 @@ Map<String, dynamic> geniusConfig(
       'virtual_strings': [
         if (s != null && m != null)
           {
-            'n': m.name,
+            'n': controllerStringName(m, s.port),
             'sc': cp.controllerChannel(s),
             'ec': s.pixelCount,
             'b': geniusBrightness(s.brightness),
