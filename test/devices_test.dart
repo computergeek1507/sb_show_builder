@@ -783,6 +783,89 @@ void main() {
         ),
       );
     });
+
+    test('setPlaylist loops when the schedule is off', () async {
+      Map<String, dynamic>? sent;
+      final client = MockClient((req) async {
+        expect(req.url.path, '/api/standalone/playlist');
+        expect(req.method, 'POST');
+        sent = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(jsonEncode({'error': null, 'success': true}), 200);
+      });
+      await GeniusDevice(
+        '10.0.0.3',
+        client: client,
+      ).setPlaylist('Main Show.fseq', ShowSchedule());
+      expect(sent, {
+        'enabled': true,
+        'name': 'Playlist',
+        'items': [
+          {
+            'file_name': 'Main Show.fseq',
+            'repeat_count': 0,
+            'blank_seconds': 0,
+          },
+        ],
+        'run_on_days_of_week': [true, true, true, true, true, true, true],
+        'start_date': null,
+        'end_date': null,
+        'start_time': null,
+        'end_time': null,
+      });
+    });
+
+    test(
+      'setPlaylist sends the schedule window and days when enabled',
+      () async {
+        Map<String, dynamic>? sent;
+        final client = MockClient((req) async {
+          sent = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({'error': null, 'success': true}),
+            200,
+          );
+        });
+        final schedule = ShowSchedule(
+          enabled: true,
+          start: 17 * 60,
+          end: 22 * 60,
+          days: 0x3E, // Mon-Fri
+        );
+        await GeniusDevice(
+          '10.0.0.3',
+          client: client,
+        ).setPlaylist('Main Show.fseq', schedule);
+        expect(sent!['run_on_days_of_week'], [
+          false,
+          true,
+          true,
+          true,
+          true,
+          true,
+          false,
+        ]);
+        expect(sent!['start_date'], '2020-01-01');
+        expect(sent!['end_date'], '2099-12-31');
+        expect(sent!['start_time'], '17:00');
+        expect(sent!['end_time'], '22:00');
+      },
+    );
+
+    test('setPlaylist throws when the controller refuses it', () async {
+      final client = MockClient(
+        (req) async => http.Response(
+          jsonEncode({'error': 'bad file', 'success': false}),
+          200,
+        ),
+      );
+      await expectLater(
+        GeniusDevice(
+          '10.0.0.3',
+          client: client,
+        ).setPlaylist('Main Show.fseq', null),
+        throwsA(isA<UploadException>()),
+      );
+    });
   });
 
   group('ESPixelStick', () {

@@ -745,6 +745,27 @@ class GeniusDevice extends HttpDevice {
       ),
     );
   }
+
+  /// The standalone (SD card) playlist/schedule (Data Sources > SD Card),
+  /// following that page's own GET /api/standalone/playlist.
+  Future<Map<String, dynamic>> playlist() async {
+    final r = await getJson('/api/standalone/playlist');
+    if (r is! Map) {
+      throw UploadException('$ip: could not read the SD card playlist.');
+    }
+    return r.cast<String, dynamic>();
+  }
+
+  /// Replaces the standalone playlist with just [fseqFileName], looping
+  /// forever ([schedule] null or disabled) or playing on [schedule]'s window
+  /// - following the same page's own POST /api/standalone/playlist.
+  Future<void> setPlaylist(String fseqFileName, ShowSchedule? schedule) async {
+    final body = (schedule ?? ShowSchedule()).geniusPlaylistJson(fseqFileName);
+    final r = await sendJson('POST', '/api/standalone/playlist', body);
+    if (r is! Map || r['success'] != true) {
+      throw UploadException('$ip: Genius refused the playlist ($r).');
+    }
+  }
 }
 
 // ── ESPixelStick V4 ──────────────────────────────────────────────────────────

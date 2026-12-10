@@ -297,7 +297,20 @@ class _UploadDialogState extends State<_UploadDialog> {
         setState(() => _progress = null);
         _log(s, 'Setting standalone player mode and pixel ports…');
         await d.configure(cp, (l) => _log(s, l), standalone: true);
-        _end(s, _Status.ok, 'It loops the sequence standalone.');
+        _log(
+          s,
+          st.schedule.enabled
+              ? 'Building the SD card playlist and scheduling it…'
+              : 'Building the SD card playlist and setting it to loop…',
+        );
+        await d.setPlaylist('$name.fseq', st.schedule);
+        _end(
+          s,
+          _Status.ok,
+          st.schedule.enabled
+              ? 'Its SD card plays "$name" ${st.schedule.summary}.'
+              : 'It loops the sequence standalone.',
+        );
       } catch (e) {
         _end(s, _Status.failed, '$e');
       }

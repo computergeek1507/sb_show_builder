@@ -206,4 +206,28 @@ class ShowSchedule {
       daysMask: enabled ? days : 0x7F,
     );
   }
+
+  /// The Genius controller's standalone (SD card) playlist/schedule, as
+  /// Data Sources > SD Card's own GET/POST /api/standalone/playlist speaks
+  /// it: dates "YYYY-MM-DD", times "HH:MM", days Sunday-first (matching
+  /// [days]'s own bit order). Off (or all day) runs [fseqFileName] every
+  /// day with no date/time window - a Genius has no separate
+  /// continuous-vs-scheduled modes, just this one playlist.
+  Map<String, dynamic> geniusPlaylistJson(String fseqFileName) {
+    final all = !enabled || allDay;
+    return {
+      'enabled': true,
+      'name': 'Playlist',
+      'items': [
+        {'file_name': fseqFileName, 'repeat_count': 0, 'blank_seconds': 0},
+      ],
+      'run_on_days_of_week': [
+        for (var i = 0; i < 7; i++) all || (days & (1 << i)) != 0,
+      ],
+      'start_date': all ? null : '2020-01-01',
+      'end_date': all ? null : '2099-12-31',
+      'start_time': all ? null : hhmm(start),
+      'end_time': all ? null : hhmm(end),
+    };
+  }
 }
